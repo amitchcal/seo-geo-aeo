@@ -1,0 +1,20 @@
+Sample Studio: score 89, 0 fixed, 0 new
+
+Weekly audit for Sample Studio (http://public.test/)
+
+Overall score: 89/100
+Since your last audit: 0 fixed, 0 new, score 0.
+
+SEO: 89
+AEO: 91
+GEO: 88
+
+Fix these first:
+1. Pages served over HTTP or HTTP not redirected to HTTPS
+2. Questions not answered directly in the first 40-60 words
+3. Missing trust pages (about, contact, editorial or review policy)
+
+See full results: http://localhost:3000/runs/762da40e-5526-4d77-8f6b-db8970f6bad2
+
+Change the schedule or stop these emails: http://localhost:3000/sites/d6ddd873-dc37-4d6d-8609-bf7606ae8bef
+[PLACEHOLDER: legal text to be supplied by counsel]

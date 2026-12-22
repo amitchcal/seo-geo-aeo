@@ -1,0 +1,209 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://accelpro.local/schemas/site-audit-result/1.0.0",
+  "title": "Site audit result (seo-audit, aeo-audit, geo-audit)",
+  "description": "One result.json per skill per run. Finding ids are stable across runs so audit-loop can match them. Version 1.0.0.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "audit", "score", "summary", "findings", "disclaimer"],
+  "properties": {
+    "schema_version": { "const": "1.0.0" },
+    "audit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["skill", "skill_version", "run_id", "started_at", "finished_at", "target", "crawl"],
+      "properties": {
+        "skill": { "enum": ["seo-audit", "aeo-audit", "geo-audit"] },
+        "skill_version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$" },
+        "run_id": { "type": "string", "pattern": "^run-\\d{3}$", "description": "run-001, run-002 ... per site; audit-loop increments it" },
+        "started_at": { "type": "string", "format": "date-time" },
+        "finished_at": { "type": "string", "format": "date-time" },
+        "target": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["url", "domain"],
+          "properties": {
+            "url": { "type": "string", "pattern": "^https?://" },
+            "domain": { "type": "string" },
+            "repo": { "type": ["string", "null"], "description": "Local path or git URL; null when not supplied" },
+            "repo_commit": { "type": ["string", "null"] },
+            "keywords": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "crawl": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["user_agent", "max_pages", "delay_s", "pages_fetched", "robots_respected"],
+          "properties": {
+            "user_agent": { "type": "string" },
+            "max_pages": { "type": "integer", "minimum": 1 },
+            "delay_s": { "type": "number", "minimum": 0.5 },
+            "pages_fetched": { "type": "integer", "minimum": 0 },
+            "robots_respected": { "const": true },
+            "stopped_reason": { "type": ["string", "null"] },
+            "blocked_by_robots": { "type": "integer", "minimum": 0 },
+            "login_or_bot_walls": { "type": "integer", "minimum": 0 },
+            "rate_limited": { "type": "integer", "minimum": 0 },
+            "crawl_dir": { "type": "string" }
+          }
+        }
+      }
+    },
+    "score": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["overall", "method", "categories"],
+      "properties": {
+        "overall": { "type": ["number", "null"], "minimum": 0, "maximum": 100, "description": "null when no category could be assessed" },
+        "method": { "const": "scoring.md v1.0" },
+        "categories": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["category", "weight", "score", "assessed_checks", "not_assessed_checks"],
+            "properties": {
+              "category": { "type": "string" },
+              "weight": { "type": "number", "minimum": 0, "maximum": 1 },
+              "score": { "type": ["number", "null"], "minimum": 0, "maximum": 100 },
+              "assessed_checks": { "type": "integer", "minimum": 0 },
+              "not_assessed_checks": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["headline", "counts"],
+      "properties": {
+        "headline": { "type": "string", "minLength": 10, "maxLength": 400 },
+        "counts": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["critical", "high", "medium", "low", "info", "pass", "not_assessed"],
+          "properties": {
+            "critical": { "type": "integer", "minimum": 0 },
+            "high": { "type": "integer", "minimum": 0 },
+            "medium": { "type": "integer", "minimum": 0 },
+            "low": { "type": "integer", "minimum": 0 },
+            "info": { "type": "integer", "minimum": 0 },
+            "pass": { "type": "integer", "minimum": 0 },
+            "not_assessed": { "type": "integer", "minimum": 0 }
+          }
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/finding" }
+    },
+    "cross_references": {
+      "type": "array",
+      "description": "Checks this skill relies on but another skill owns. Never re-reported as findings here.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["finding_id", "owner_skill", "why_relevant"],
+        "properties": {
+          "finding_id": { "$ref": "#/$defs/finding_id" },
+          "owner_skill": { "enum": ["seo-audit", "aeo-audit", "geo-audit"] },
+          "why_relevant": { "type": "string" }
+        }
+      }
+    },
+    "comparison": {
+      "type": ["object", "null"],
+      "description": "Filled by finalize.py when a previous run of the same skill exists.",
+      "additionalProperties": false,
+      "properties": {
+        "previous_run_id": { "type": "string" },
+        "previous_score": { "type": ["number", "null"] },
+        "score_change": { "type": ["number", "null"] },
+        "fixed": { "type": "array", "items": { "$ref": "#/$defs/finding_id" } },
+        "still_open": { "type": "array", "items": { "$ref": "#/$defs/finding_id" } },
+        "regressed": { "type": "array", "items": { "$ref": "#/$defs/finding_id" } },
+        "new": { "type": "array", "items": { "$ref": "#/$defs/finding_id" } },
+        "not_comparable": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["finding_id", "reason"],
+            "properties": { "finding_id": { "$ref": "#/$defs/finding_id" }, "reason": { "type": "string" } }
+          }
+        }
+      }
+    },
+    "disclaimer": {
+      "const": "These findings improve eligibility and signals for search engines, answer engines and AI assistants. No audit can guarantee rankings, rich results, answer selection or AI citations; those depend on factors outside the site owner's control."
+    }
+  },
+  "$defs": {
+    "finding_id": { "type": "string", "pattern": "^(SEO|AEO|GEO)-[A-Z]+(-[A-Z0-9]+)+$" },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "category", "title", "status", "severity", "confidence", "evidence_method", "evidence", "affected_urls", "affected_count"],
+      "properties": {
+        "id": { "$ref": "#/$defs/finding_id" },
+        "category": { "type": "string" },
+        "title": { "type": "string", "minLength": 5, "maxLength": 160 },
+        "status": { "enum": ["fail", "warn", "pass", "not_assessed"] },
+        "severity": { "enum": ["critical", "high", "medium", "low", "info", "none"], "description": "none only for pass and not_assessed" },
+        "confidence": { "enum": ["high", "medium", "low"] },
+        "evidence_method": {
+          "type": "string",
+          "description": "Stable name of how the issue was detected, e.g. 'crawl.status_code', 'schema_check.required', 'model.review'. A re-audit counts an item fixed only when the same method no longer finds it."
+        },
+        "evidence": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["source", "detail"],
+            "properties": {
+              "source": { "enum": ["http", "html", "robots", "sitemap", "schema", "psi", "render", "llms_txt", "repo", "text", "metric", "tool_error"] },
+              "url": { "type": ["string", "null"] },
+              "detail": { "type": "string", "minLength": 3 },
+              "value": { "type": ["string", "number", "boolean", "null"] },
+              "file": { "type": ["string", "null"], "description": "crawl artefact or repo file the evidence came from" }
+            }
+          }
+        },
+        "affected_urls": { "type": "array", "items": { "type": "string" }, "maxItems": 50, "description": "Up to 50; affected_count holds the full number" },
+        "affected_count": { "type": "integer", "minimum": 0 },
+        "impact": { "type": "string", "description": "Why it matters, in eligibility-and-signals language" },
+        "recommendation": { "type": "string" },
+        "not_assessed_reason": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code", "detail"],
+          "properties": {
+            "code": { "enum": ["blocked_by_robots", "login_wall", "bot_challenge", "rate_limited", "http_error", "no_repo_access", "tool_unavailable", "api_quota", "input_missing", "not_applicable", "page_cap_reached"] },
+            "detail": { "type": "string" }
+          }
+        },
+        "fix": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "task_id": { "type": "string", "pattern": "^T\\d{3}$" },
+            "files": { "type": "array", "items": { "type": "string" } },
+            "effort": { "enum": ["S", "M", "L"] },
+            "risky": { "type": "boolean", "description": "true when the fix deletes pages, changes URLs, adds redirects, edits robots.txt or changes visible copy" },
+            "needs_human_decision": { "type": "boolean" }
+          }
+        },
+        "related": { "type": "array", "items": { "$ref": "#/$defs/finding_id" } }
+      },
+      "allOf": [
+        { "if": { "properties": { "status": { "const": "not_assessed" } } }, "then": { "required": ["not_assessed_reason"], "properties": { "severity": { "const": "none" } } } },
+        { "if": { "properties": { "status": { "const": "pass" } } }, "then": { "properties": { "severity": { "const": "none" } } } },
+        { "if": { "properties": { "status": { "enum": ["fail", "warn"] } } }, "then": { "required": ["impact", "recommendation"], "properties": { "severity": { "enum": ["critical", "high", "medium", "low", "info"] } } } }
+      ]
+    }
+  }
+}

@@ -1,0 +1,222 @@
+// Turns stored result.json reports into what the results screens show.
+// Pure functions: no database, no React, so they are easy to test.
+
+export type SkillName = "seo-audit" | "aeo-audit" | "geo-audit";
+export type Severity = "critical" | "high" | "medium" | "low" | "info" | "none";
+export type Status = "fail" | "warn" | "pass" | "not_assessed";
+
+export interface Finding {
+  id: string;
+  category: string;
+  title: string;
+  status: Status;
+  severity: Severity;
+  confidence: "high" | "medium" | "low";
+  affected_urls: string[];
+  affected_count: number;
+  impact?: string;
+  recommendation?: string;
+  not_assessed_reason?: { code: string; detail: string };
+  fix?: { task_id?: string; files?: string[]; effort?: "S" | "M" | "L"; risky?: boolean };
+}
+
+export interface Report {
+  audit: { skill: SkillName; run_id: string; crawl: { pages_fetched: number } };
+  score: { overall: number | null; categories: { category: string; score: number | null }[] };
+  summary: { headline: string; counts: Record<"critical" | "high" | "medium" | "low" | "info" | "pass" | "not_assessed", number> };
+  findings: Finding[];
+  comparison: null | {
+    previous_run_id?: string; previous_score?: number | null; score_change?: number | null;
+    fixed?: string[]; still_open?: string[]; regressed?: string[]; new?: string[]; not_comparable?: { finding_id: string }[];
+  };
+}
+
+export const SKILL_ORDER: SkillName[] = ["seo-audit", "aeo-audit", "geo-audit"];
+const SEVERITY_RANK: Severity[] = ["critical", "high", "medium", "low", "info", "none"];
+
+// Same weights as scoring.md section 3, so the priority order matches what lowers the score most.
+const BASE: Record<Severity, number> = { critical: 60, high: 30, medium: 15, low: 6, info: 0, none: 0 };
+const CONF = { high: 1, medium: 0.75, low: 0.5 } as const;
+
+export function deduction(f: Finding, pagesFetched: number): number {
+  if (f.status !== "fail" && f.status !== "warn") return 0;
+  const share = pagesFetched > 0 ? f.affected_count / pagesFetched : 1;
+  const scope = f.affected_count === 0 || share >= 0.25 ? 1 : share >= 0.05 ? 0.7 : 0.4;
+  return BASE[f.severity] * scope * (CONF[f.confidence] ?? 1) * (f.status === "fail" ? 1 : 0.6);
+}
+
+/** A plain word for a score, for people who don't read numbers closely. */
+export function scoreBand(score: number | null): { label: string; tone: "good" | "fair" | "poor" | "none" } {
+  if (score === null || Number.isNaN(score)) return { label: "Not enough data", tone: "none" };
+  if (score >= 80) return { label: "Strong", tone: "good" };
+  if (score >= 50) return { label: "Needs work", tone: "fair" };
+  return { label: "Weak", tone: "poor" };
+}
+
+/** Overall = plain average of the audits that produced a score. */
+export function overallScore(reports: Report[]): number | null {
+  const scores = reports.map((r) => r.score.overall).filter((s): s is number => typeof s === "number");
+  if (!scores.length) return null;
+  return Math.round((scores.reduce((a, b) => a + b, 0) / scores.length) * 10) / 10;
+}
+
+export interface Priority extends Finding { skill: SkillName; weight: number }
+
+/** The few fixes that matter most across all audits: highest score impact first, then severity, then reach. */
+export function topPriorities(reports: Report[], n = 5): Priority[] {
+  const all: Priority[] = [];
+  for (const r of reports) {
+    for (const f of r.findings) {
+      const w = deduction(f, r.audit.crawl.pages_fetched);
+      if (f.status === "fail" || f.status === "warn") all.push({ ...f, skill: r.audit.skill, weight: w });
+    }
+  }
+  all.sort((a, b) =>
+    b.weight - a.weight ||
+    SEVERITY_RANK.indexOf(a.severity) - SEVERITY_RANK.indexOf(b.severity) ||
+    b.affected_count - a.affected_count ||
+    a.id.localeCompare(b.id));
+  return all.slice(0, n);
+}
+
+export interface FindingGroup { category: string; open: Finding[]; passed: Finding[]; notAssessed: Finding[] }
+
+/** Findings of one audit grouped by category; open issues first, most severe first. */
+export function groupFindings(report: Report): FindingGroup[] {
+  const groups = new Map<string, FindingGroup>();
+  for (const f of report.findings) {
+    const g = groups.get(f.category) ?? { category: f.category, open: [], passed: [], notAssessed: [] };
+    if (f.status === "fail" || f.status === "warn") g.open.push(f);
+    else if (f.status === "pass") g.passed.push(f);
+    else g.notAssessed.push(f);
+    groups.set(f.category, g);
+  }
+  const bySeverity = (a: Finding, b: Finding) => SEVERITY_RANK.indexOf(a.severity) - SEVERITY_RANK.indexOf(b.severity);
+  const list = [...groups.values()];
+  for (const g of list) g.open.sort(bySeverity);
+  return list.sort((a, b) => b.open.length - a.open.length || a.category.localeCompare(b.category));
+}
+
+const CATEGORY_LABELS: Record<string, string> = {
+  crawl: "Crawling and indexing", onpage: "Page titles and tags", technical: "Technical health",
+  structured: "Structured data", content: "Content quality",
+  answers: "Direct answers", answer_schema: "Answer markup", format: "Answer formatting",
+  entity: "Business identity", voice_local: "Voice and local search",
+  access: "AI assistant access", citability: "Easy to quote", freshness: "Freshness", html: "Readable without scripts",
+};
+
+/** Plain name for a category key from finding-ids.json. */
+export function categoryLabel(key: string): string {
+  if (CATEGORY_LABELS[key]) return CATEGORY_LABELS[key];
+  const s = key.replace(/[_-]+/g, " ").trim();
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+export function openCount(r: Report): number {
+  return r.findings.filter((f) => f.status === "fail" || f.status === "warn").length;
+}
+
+/** Re-audit counts for a skill card. */
+export function changeSummary(r: Report): { fixed: number; open: number; added: number; scoreChange: number | null } | null {
+  const c = r.comparison;
+  if (!c) return null;
+  return {
+    fixed: c.fixed?.length ?? 0,
+    open: c.still_open?.length ?? 0,
+    added: (c.new?.length ?? 0) + (c.regressed?.length ?? 0),
+    scoreChange: typeof c.score_change === "number" ? c.score_change : null,
+  };
+}
+
+export const SEVERITY_LABEL: Record<Severity, string> = {
+  critical: "Critical", high: "High", medium: "Medium", low: "Low", info: "For your information", none: "",
+};
+
+export const NOT_ASSESSED_LABEL: Record<string, string> = {
+  blocked_by_robots: "Your robots.txt asked us not to read these pages.",
+  login_wall: "These pages need a login.",
+  bot_challenge: "A bot check blocked our reader.",
+  rate_limited: "Your server asked us to slow down.",
+  http_error: "Your server returned an error.",
+  no_repo_access: "Needs access to your code repository.",
+  tool_unavailable: "A measuring tool was unavailable during this run.",
+  api_quota: "An external measuring service was over its limit.",
+  input_missing: "Needs information you haven't given yet (for example, target keywords).",
+  not_applicable: "Doesn't apply to this site.",
+  page_cap_reached: "Beyond the number of pages your plan reads.",
+};
+
+// ---------------------------------------------------------------------------
+// Live progress
+// ---------------------------------------------------------------------------
+
+export const PROGRESS_STEPS = [
+  { status: "queued", label: "Waiting to start" },
+  { status: "crawling", label: "Reading your site" },
+  { status: "analyzing", label: "Checking each page" },
+  { status: "scoring", label: "Scoring" },
+  { status: "saving", label: "Saving your results" },
+] as const;
+
+export function progressState(status: string): { step: number; finished: boolean; failed: boolean } {
+  if (status === "done") return { step: PROGRESS_STEPS.length, finished: true, failed: false };
+  if (status === "failed") return { step: -1, finished: true, failed: true };
+  const i = PROGRESS_STEPS.findIndex((s) => s.status === status);
+  return { step: Math.max(0, i), finished: false, failed: false };
+}
+
+// ---------------------------------------------------------------------------
+// Re-audit comparison (uses the comparison block finalize.py wrote)
+// ---------------------------------------------------------------------------
+
+export interface ChangeItem { id: string; title: string; severity: Severity; before?: number; after?: number; regressed?: boolean }
+export interface ComparisonDetail {
+  skill: SkillName;
+  previousRun: string | null;
+  previousScore: number | null;
+  score: number | null;
+  scoreChange: number | null;
+  fixed: ChangeItem[];
+  stillOpen: ChangeItem[];
+  added: ChangeItem[];
+  notComparable: number;
+}
+
+/** Names every id in the comparison block, using this run's findings (every check is reported every run). */
+export function comparisonDetail(current: Report, previous?: Report): ComparisonDetail | null {
+  const c = current.comparison;
+  if (!c) return null;
+  const now = new Map(current.findings.map((f) => [f.id, f]));
+  const then = new Map((previous?.findings ?? []).map((f) => [f.id, f]));
+  const item = (id: string, extra: Partial<ChangeItem> = {}): ChangeItem => {
+    const f = now.get(id) ?? then.get(id);
+    return { id, title: f?.title ?? id, severity: (now.get(id)?.severity ?? then.get(id)?.severity ?? "none") as Severity, ...extra };
+  };
+  const bySev = (a: ChangeItem, b: ChangeItem) => SEVERITY_RANK.indexOf(a.severity) - SEVERITY_RANK.indexOf(b.severity);
+  return {
+    skill: current.audit.skill,
+    previousRun: c.previous_run_id ?? null,
+    previousScore: typeof c.previous_score === "number" ? c.previous_score : null,
+    score: current.score.overall,
+    scoreChange: typeof c.score_change === "number" ? c.score_change : null,
+    fixed: (c.fixed ?? []).map((id) => ({ ...item(id), severity: then.get(id)?.severity ?? item(id).severity })).sort(bySev),
+    stillOpen: (c.still_open ?? []).map((id) => item(id, { before: then.get(id)?.affected_count, after: now.get(id)?.affected_count })).sort(bySev),
+    added: [...(c.regressed ?? []).map((id) => item(id, { regressed: true })), ...(c.new ?? []).map((id) => item(id))].sort(bySev),
+    notComparable: c.not_comparable?.length ?? 0,
+  };
+}
+
+export interface TrendPoint { runLabel: string; date: string; score: number }
+
+/** Scores of finished runs per audit, oldest first, for the trend charts. */
+export function scoreTrend(runs: { run_label: string; created_at: string; status: string; scores: Partial<Record<SkillName, number | null>> }[]): Record<SkillName, TrendPoint[]> {
+  const out: Record<SkillName, TrendPoint[]> = { "seo-audit": [], "aeo-audit": [], "geo-audit": [] };
+  const done = runs.filter((r) => r.status === "done").sort((a, b) => a.created_at.localeCompare(b.created_at));
+  for (const r of done) {
+    for (const s of SKILL_ORDER) {
+      const v = r.scores[s];
+      if (typeof v === "number") out[s].push({ runLabel: r.run_label, date: r.created_at, score: v });
+    }
+  }
+  return out;
+}

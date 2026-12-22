@@ -1,0 +1,567 @@
+#!/usr/bin/env python3
+"""Pre-fill result.json for one skill from the run's signals, so mechanical checks are
+decided the same way every run (stable evidence methods = trustworthy re-audits).
+
+Usage: python draft_result.py --run-dir <run_dir> --skill seo|aeo|geo
+Writes <run_dir>/<skill>/result.json and <run_dir>/<skill>/review.json.
+
+review.json lists every finding the model MUST review before finalising: checks that
+need judgment (intent, quality, applicability) and every not_assessed item. The model
+edits result.json (status, severity, confidence, impact, recommendation, summary.headline,
+fix) and then runs finalize.py. Draft impact/recommendation texts are starting points.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import sys
+import urllib.parse
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SHARED = os.path.dirname(HERE)
+DISCLAIMER = ("These findings improve eligibility and signals for search engines, answer engines and AI assistants. "
+              "No audit can guarantee rankings, rich results, answer selection or AI citations; those depend on "
+              "factors outside the site owner's control.")
+SKILL_VERSION = "1.0.0"
+NAMES = {"seo": "seo-audit", "aeo": "aeo-audit", "geo": "geo-audit"}
+
+
+def load(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            txt = f.read().strip()
+        return json.loads(txt) if txt else None
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+class Ctx:
+    def __init__(self, run_dir):
+        self.rd = run_dir
+        s = os.path.join(run_dir, "signals")
+        self.run = load(os.path.join(run_dir, "run.json")) or {}
+        self.meta = load(os.path.join(run_dir, "crawl", "meta.json")) or {}
+        self.seo = load(os.path.join(s, "seo_signals.json"))
+        self.aeo = load(os.path.join(s, "aeo_signals.json"))
+        self.geo = load(os.path.join(s, "geo_signals.json"))
+        self.schema = load(os.path.join(s, "schema.json"))
+        self.robots = load(os.path.join(s, "robots.json"))
+        self.llms = load(os.path.join(s, "llms.json"))
+        self.ua = load(os.path.join(s, "ua_access.json"))
+        self.cwv = load(os.path.join(s, "cwv.json"))
+        self.render = load(os.path.join(s, "render.json"))
+        self.repo = load(os.path.join(s, "repo.json"))
+        self.pages = self.meta.get("pages_fetched", 0)
+
+
+def F(status, sev="none", urls=None, ev=None, conf="high", review=None, count=None, na=None):
+    urls = list(dict.fromkeys(urls or []))
+    return {"status": status, "severity": sev if status in ("fail", "warn") else "none", "urls": urls,
+            "count": len(urls) if count is None else count, "evidence": ev or [], "confidence": conf,
+            "review": review, "na": na}
+
+
+def NA(code, detail):
+    return F("not_assessed", ev=[{"source": "tool_error", "detail": detail}], na={"code": code, "detail": detail},
+             review="not assessed: confirm the reason and say what would allow assessment")
+
+
+def ev(source, detail, url=None, value=None, file=None):
+    e = {"source": source, "detail": detail[:500], "url": url}
+    if value is not None:
+        e["value"] = value if isinstance(value, (int, float, bool)) else str(value)[:300]
+    if file:
+        e["file"] = file
+    return e
+
+
+def simple(lst, sev, source, detail_fn, url_key="url", status="fail", empty_detail="no issues found", conf="high", review=None):
+    """Common pattern: a list of issue dicts → fail/warn with evidence, else pass."""
+    if not lst:
+        return F("pass", ev=[ev(source, empty_detail)])
+    urls = [x[url_key] if isinstance(x, dict) else x for x in lst]
+    return F(status, sev, urls, [ev(source, detail_fn(x), x[url_key] if isinstance(x, dict) else x) for x in lst[:5]],
+             conf=conf, review=review)
+
+
+# ----------------------------------------------------------------------------- SEO
+
+def seo_rules(c: Ctx) -> dict:
+    s = c.seo
+    if not s:
+        return {}
+    R = {}
+    rb = {b["token"]: b for b in (c.robots or {}).get("bots", [])}
+    rs = c.meta.get("robots", {}).get("status")
+    if rs and rs >= 500:
+        R["SEO-CRAWL-ROBOTS"] = F("fail", "critical", [], [ev("robots", f"robots.txt returned {rs}; crawlers treat this as full disallow", c.meta["robots"]["url"], rs)])
+    else:
+        blocked = [(t, rb[t]) for t in ("Googlebot", "Bingbot") if t in rb and rb[t]["blocked_paths"]]
+        if blocked:
+            root = any("/" in b["blocked_paths"] for _, b in blocked)
+            R["SEO-CRAWL-ROBOTS"] = F("fail", "critical" if root else "high", [], [
+                ev("robots", f"{t} blocked from {b['blocked_paths']} by group '{b['verdicts'][0]['group']}' rule {next((v['rule'] for v in b['verdicts'] if not v['allowed']), '')}")
+                for t, b in blocked], review="confirm the blocked sections are meant to be indexed")
+        else:
+            R["SEO-CRAWL-ROBOTS"] = F("pass", ev=[ev("robots", f"robots.txt status {rs}; Googlebot and Bingbot allowed on tested paths {(c.robots or {}).get('paths_tested')}")])
+    sm = s["sitemap"]
+    fetched = sm.get("fetched") or []
+    ok_sm = [x for x in fetched if x.get("status") == 200 and x.get("kind") in ("urlset", "index")]
+    if not ok_sm and not sm.get("declared_in_robots"):
+        R["SEO-CRAWL-SITEMAP-MISSING"] = F("fail", "medium", [], [ev("sitemap", "no sitemap declared in robots.txt and /sitemap.xml not usable", value=json.dumps([(x['url'], x['status']) for x in fetched]))])
+    elif ok_sm and not sm.get("declared_in_robots"):
+        R["SEO-CRAWL-SITEMAP-MISSING"] = F("warn", "low", [], [ev("sitemap", "sitemap found at default path but not declared in robots.txt", ok_sm[0]["url"])])
+    else:
+        R["SEO-CRAWL-SITEMAP-MISSING"] = F("pass", ev=[ev("sitemap", f"sitemap declared: {sm.get('declared_in_robots')}")])
+    bad = [x for x in fetched if x.get("status") != 200 or x.get("errors") or x.get("kind") == "invalid" or (x.get("entry_count") or 0) > 50000]
+    if not fetched:
+        R["SEO-CRAWL-SITEMAP-INVALID"] = NA("not_applicable", "no sitemap to validate (see SEO-CRAWL-SITEMAP-MISSING)")
+    elif bad:
+        R["SEO-CRAWL-SITEMAP-INVALID"] = F("fail", "high" if not ok_sm else "medium", [x["url"] for x in bad],
+                                           [ev("sitemap", f"status {x.get('status')}, kind {x.get('kind')}, errors {x.get('errors')}", x["url"]) for x in bad[:5]])
+    else:
+        R["SEO-CRAWL-SITEMAP-INVALID"] = F("pass", ev=[ev("sitemap", f"{len(fetched)} sitemap file(s) parsed, {sm.get('url_count')} URLs")])
+    li, miss = sm.get("listed_url_issues") or [], sm.get("indexable_not_in_sitemap") or []
+    if not ok_sm:
+        R["SEO-CRAWL-SITEMAP-COVERAGE"] = NA("not_applicable", "no valid sitemap to compare with the crawl")
+    elif li or miss:
+        share = (len(li) + len(miss)) / max(1, c.pages)
+        R["SEO-CRAWL-SITEMAP-COVERAGE"] = F("fail" if share >= 0.1 else "warn", "medium", [x["url"] for x in li] + miss,
+                                            [ev("sitemap", x["issue"], x["url"]) for x in li[:4]] + [ev("sitemap", "indexable page not listed in sitemap", u) for u in miss[:3]])
+    else:
+        R["SEO-CRAWL-SITEMAP-COVERAGE"] = F("pass", ev=[ev("sitemap", "sitemap URLs match crawled indexable pages")])
+    st = s["status_non_200"]
+    if st:
+        five = [x for x in st if (x["status"] or 0) >= 500]
+        linked = [x for x in st if x["inlinks_sample"]]
+        sev = "high" if five or linked else "medium"
+        R["SEO-CRAWL-STATUS"] = F("fail" if five or linked else "warn", sev, [x["url"] for x in st],
+                                  [ev("http", f"HTTP {x['status']}; linked from {x['inlinks_sample'][:2]}", x["url"], x["status"]) for x in st[:5]])
+    else:
+        R["SEO-CRAWL-STATUS"] = F("pass", ev=[ev("http", f"all {c.pages} fetched URLs returned 200 or redirected")])
+    R["SEO-CRAWL-BROKEN-LINKS"] = simple(s["broken_internal_links"], "high", "http",
+                                         lambda x: f"links to {x['target']} ({x['status']}) from {x['linked_from'][:3]}", url_key="target")
+    rc = s["redirect_chains"]
+    R["SEO-CRAWL-REDIRECT-CHAINS"] = simple(rc, "medium", "http", lambda x: " -> ".join(x["chain"]),
+                                            status="fail" if any(x["hops"] >= 3 for x in rc) else "warn")
+    R["SEO-CRAWL-TEMP-REDIRECTS"] = simple(s["temporary_redirects"], "low", "http", lambda x: f"{x['status']} to {x['to']}",
+                                           status="warn", review="confirm whether each redirect is meant to be permanent")
+    R["SEO-CRAWL-LINKS-TO-REDIRECTS"] = simple(s["internal_links_to_redirects"], "low", "html",
+                                               lambda x: f"linked from {x['linked_from'][:3]}, redirects to {x['final']}", url_key="target", status="warn")
+    ci = s["canonical_issues"]
+    hard = [x for x in ci if x["issue"] in ("multiple_conflicting", "cross_domain", "points_to_noindex") or x["issue"].startswith("points_to_non_200")]
+    R["SEO-CRAWL-CANONICAL"] = simple(ci, "medium", "html", lambda x: f"canonical {x['issue']}: {x['canonical']}",
+                                      status="fail" if hard else "warn",
+                                      review="judge 'canonicalised_elsewhere' entries: fine for real variants, a problem for unique pages" if any(x["issue"] == "canonicalised_elsewhere" for x in ci) else None)
+    ni = s["noindex_pages"]
+    R["SEO-CRAWL-NOINDEX"] = simple(ni, "high", "html", lambda x: f"meta robots '{x['meta_robots']}' x-robots '{x['x_robots_tag']}', inlinks {x['inlinks']}, in sitemap {x['in_sitemap']}",
+                                    status="fail" if any(x["in_sitemap"] or x["inlinks"] >= 3 for x in ni) else "warn",
+                                    review="judge intent per page: utility pages may be noindex on purpose (then pass)")
+    orph = s["orphan_pages"]
+    capped = bool(c.meta.get("not_crawled_due_to_cap"))
+    R["SEO-CRAWL-ORPHANS"] = simple(orph, "medium", "sitemap", lambda u: "listed in sitemap, no internal link found in crawl", status="warn",
+                                    conf="medium" if capped else "high")
+    dups = s["duplicate_exact"]
+    near = s["duplicate_near"] + [{"a": u, "b": u.rstrip('/'), "similarity": 1.0} for u in s["url_structure"]["trailing_slash_duplicates"]]
+    if dups or near:
+        urls = [u for g in dups for u in g] + [x["a"] for x in near] + [x["b"] for x in near]
+        R["SEO-CRAWL-DUPLICATES"] = F("fail" if dups else "warn", "medium", urls,
+                                      [ev("text", f"identical body text: {g}", g[0]) for g in dups[:3]] +
+                                      [ev("text", f"{x['similarity']} similar to {x['b']}", x["a"], x["similarity"]) for x in near[:3]],
+                                      review="check whether canonicals already consolidate these")
+    else:
+        R["SEO-CRAWL-DUPLICATES"] = F("pass", ev=[ev("text", "no exact or 85%+ similar indexable pages")])
+    R["SEO-CRAWL-SOFT404"] = simple(s["soft_404_suspects"], "medium", "html", lambda x: f"200 status with title '{x['title']}'",
+                                    status="warn", conf="medium", review="open the page to confirm it is an error page")
+    R["SEO-CRAWL-META-REFRESH"] = simple(s["meta_refresh"], "low", "html", lambda x: f"meta refresh {x['content']}", status="warn")
+    t = s["titles"]
+    tm = [x for x in t["issues"] if x["issue"] == "missing"]
+    tl = [x for x in t["issues"] if x["issue"] == "length"]
+    R["SEO-ONPAGE-TITLE-MISSING"] = simple(tm, "high", "html", lambda x: "no <title>")
+    R["SEO-ONPAGE-TITLE-DUP"] = F("pass", ev=[ev("html", "all titles unique")]) if not t["duplicates"] else F(
+        "fail" if any(len(d["urls"]) >= 5 for d in t["duplicates"]) else "warn", "medium",
+        [u for d in t["duplicates"] for u in d["urls"]], [ev("html", f"title '{d['title'][:80]}' on {len(d['urls'])} pages", d["urls"][0]) for d in t["duplicates"][:5]])
+    R["SEO-ONPAGE-TITLE-LENGTH"] = simple(tl, "low", "html", lambda x: f"{x['chars']} chars: '{x['title'][:90]}'", status="warn")
+    d = s["meta_descriptions"]
+    R["SEO-ONPAGE-DESC-MISSING"] = simple([x for x in d["issues"] if x["issue"] == "missing"], "low", "html", lambda x: "no meta description", status="warn")
+    R["SEO-ONPAGE-DESC-DUP"] = F("pass", ev=[ev("html", "all meta descriptions unique")]) if not d["duplicates"] else F(
+        "warn", "low", [u for g in d["duplicates"] for u in g["urls"]], [ev("html", f"'{g['description'][:80]}' on {len(g['urls'])} pages", g["urls"][0]) for g in d["duplicates"][:5]])
+    R["SEO-ONPAGE-DESC-LENGTH"] = simple([x for x in d["issues"] if x["issue"] == "length"], "low", "html", lambda x: f"{x['chars']} chars", status="warn")
+    h = s["headings"]
+    R["SEO-ONPAGE-HEADINGS"] = simple(h, "low", "html", lambda x: f"{x['issues']}; outline {x['outline'][:4]}",
+                                      status="fail" if any("no_h1" in x["issues"] for x in h) else "warn")
+    R["SEO-ONPAGE-ALT"] = simple(s["image_alt"], "low", "html", lambda x: f"{x['missing_alt']} of {x['of']} images lack alt, e.g. {x['examples'][:2]}", status="warn")
+    il = s["low_inlink_pages"] + s["anchor_text"]
+    R["SEO-ONPAGE-INTERNAL-LINKS"] = simple(il, "low", "html",
+                                            lambda x: f"{x['inlinks']} internal links in" if "inlinks" in x else f"generic anchors {x['generic_anchor_examples'][:3]}, empty anchors {x['empty_anchor_links']}",
+                                            status="warn", conf="medium" if capped else "high")
+    us = s["url_structure"]["issues"]
+    R["SEO-ONPAGE-URLS"] = simple(us, "low", "html", lambda x: ", ".join(x["issues"]),
+                                  status="fail" if any("session id in URL" in x["issues"] for x in us) else "warn")
+    hl = s["hreflang"]
+    if not hl["pages_with_hreflang"]:
+        R["SEO-ONPAGE-HREFLANG"] = NA("not_applicable", "no hreflang annotations found; confirm the site is single-language")
+    else:
+        R["SEO-ONPAGE-HREFLANG"] = simple(hl["issues"], "medium", "html", lambda x: x["issue"],
+                                          status="fail" if any("reciprocated" in x["issue"] or "invalid" in x["issue"] for x in hl["issues"]) else "warn",
+                                          empty_detail=f"{hl['pages_with_hreflang']} pages with valid, reciprocal hreflang")
+    R["SEO-ONPAGE-LANG"] = simple(s["html_lang_missing"], "low", "html", lambda u: "<html> has no lang attribute", status="warn")
+    # CWV
+    if not c.cwv or not any(r.get("assessed") for r in c.cwv.get("results", [])):
+        reason = (c.cwv or {}).get("results", [{}])[0].get("reason", "PSI check did not run") if c.cwv else "PSI check did not run"
+        R["SEO-TECH-CWV"] = NA("api_quota" if "429" in reason else "tool_unavailable", f"{reason[:200]}. Set PSI_API_KEY and rerun.")
+    else:
+        poor, ni_, evs, urls = False, False, [], []
+        for r in c.cwv["results"]:
+            if not r.get("assessed"):
+                continue
+            fld = r.get("loadingExperience", {}) or {}
+            src = "page"
+            if not any(k in fld for k in ("LCP_ms", "INP_ms", "CLS_x100")):
+                fld, src = r.get("originLoadingExperience", {}) or {}, "origin"
+            for k in ("LCP_ms", "INP_ms", "CLS_x100"):
+                m = fld.get(k)
+                if m and m.get("category") in ("SLOW", "AVERAGE"):
+                    poor |= m["category"] == "SLOW"
+                    ni_ |= m["category"] == "AVERAGE"
+                    urls.append(r["url"])
+                    evs.append(ev("psi", f"{src} field {k} p75={m['p75']} ({m['category']})", r["url"], m["p75"]))
+            if not fld:
+                evs.append(ev("psi", f"no CrUX field data; lab performance score {r['lab'].get('performance_score')}, LCP {r['lab']['largest-contentful-paint']['display']}", r["url"]))
+        if poor or ni_:
+            R["SEO-TECH-CWV"] = F("fail" if poor else "warn", "medium", urls, evs)
+        elif any("no CrUX" in e["detail"] for e in evs):
+            R["SEO-TECH-CWV"] = F("warn", "low", [], evs, conf="low", review="no field data: judge lab results; warn only if lab is poor, else pass")
+        else:
+            R["SEO-TECH-CWV"] = F("pass", ev=evs or [ev("psi", "all field metrics good")])
+    R["SEO-TECH-MOBILE"] = simple(s["viewport_issues"], "medium", "html", lambda x: f"viewport '{x['viewport']}'",
+                                  status="fail" if any(not x["viewport"] for x in s["viewport_issues"]) else "warn")
+    R["SEO-TECH-HTTPS"] = simple(s["http_pages"], "high", "http", lambda u: "page served over http")
+    R["SEO-TECH-MIXED"] = simple(s["mixed_content"], "medium", "html", lambda x: f"http resources: {x['insecure_resources'][:3]}")
+    start = c.meta.get("start_url", "")
+    if start.startswith("http://"):
+        R["SEO-TECH-HSTS"] = NA("not_applicable", "site not served over https (see SEO-TECH-HTTPS)")
+    else:
+        R["SEO-TECH-HSTS"] = F("pass", ev=[ev("http", f"HSTS: {s['hsts']['header']}", start)]) if s["hsts"]["header"] else F(
+            "warn", "low", [], [ev("http", "no Strict-Transport-Security header on home page", start)])
+    R["SEO-TECH-RENDER-BLOCKING"] = simple(s["render_blocking"], "low", "html",
+                                           lambda x: f"sync head scripts {x['sync_head_scripts'][:3]}, stylesheets {x['head_stylesheets']}", status="warn")
+    R["SEO-TECH-PAGE-WEIGHT"] = simple(s["heavy_html"], "low", "metric", lambda x: f"HTML {x['html_bytes']} bytes, {x['resources']} resources", status="warn")
+    # structured data (excluding AEO/GEO-owned types and properties)
+    if c.schema:
+        aeo_types = {"FAQPage", "QAPage", "HowTo", "Question", "Answer", "LocalBusiness"}
+        geo_props = ("sameAs", "logo", "founder", "datePublished", "dateModified", "author", "jobTitle", "worksFor")
+        errs, warns = [], []
+        for p in c.schema["pages"]:
+            for pe in p["parse_errors"]:
+                errs.append((p["url"], pe["error"]))
+            for it in p["items"]:
+                for x in it["issues"]:
+                    if set(x["type"].split(",")) & aeo_types or "Business" in x["type"] or any(g in x["problem"] for g in geo_props):
+                        continue
+                    if x["type"] in ("Organization", "Person") and x["severity"] == "warning":
+                        continue
+                    (errs if x["severity"] == "error" else warns).append((p["url"], f"{x['type']} {x['path']}: {x['problem']} {x.get('value', '')}".strip()))
+        R["SEO-SD-ERRORS"] = simple([{"url": u, "d": d} for u, d in errs], "medium", "schema", lambda x: x["d"])
+        R["SEO-SD-WARNINGS"] = simple([{"url": u, "d": d} for u, d in warns], "low", "schema", lambda x: x["d"], status="warn")
+        R["SEO-SD-NONE"] = F("pass", ev=[ev("schema", f"JSON-LD on {c.schema['summary']['pages_with_jsonld']} of {c.schema['summary']['pages_checked']} pages; types {list(c.schema['summary']['type_counts'])[:8]}")]) \
+            if c.schema["summary"]["pages_with_jsonld"] else F("warn", "low", [], [ev("schema", "no JSON-LD found on any crawled page")])
+    R["SEO-SOCIAL-TAGS"] = simple(s["social_tags_missing"], "low", "html", lambda x: f"missing {x['missing']}", status="warn")
+    R["SEO-CONTENT-THIN"] = simple(s["thin_pages"], "medium", "metric", lambda x: f"{x['words']} words in raw HTML", status="warn", conf="medium",
+                                   review="exclude utility pages and pages that are thin only because content needs JavaScript (GEO-ACCESS-NOJS); fail if 25%+ of rankable pages")
+    if s.get("keyword_alignment") is None:
+        R["SEO-CONTENT-KEYWORDS"] = NA("input_missing", "no target keywords supplied")
+    else:
+        weak = [k for k in s["keyword_alignment"] if not any(h["in_title"] or h["in_h1"] for h in k["top"])]
+        multi = [k for k in s["keyword_alignment"] if k["pages_targeting_in_title"] >= 3]
+        if weak or multi:
+            R["SEO-CONTENT-KEYWORDS"] = F("warn", "medium", [h["url"] for k in multi for h in k["top"]],
+                                          [ev("text", f"keyword '{k['keyword']}': no page has it in title or H1 ({k['pages_mentioning']} pages mention it)") for k in weak] +
+                                          [ev("text", f"keyword '{k['keyword']}' in {k['pages_targeting_in_title']} titles (possible cannibalisation)") for k in multi],
+                                          conf="medium", review="judge intent alignment, not just string matches")
+        else:
+            R["SEO-CONTENT-KEYWORDS"] = F("pass", ev=[ev("text", f"{k['keyword']}: best page {k['top'][0]['url']}") for k in s["keyword_alignment"][:5]], review="confirm the matching pages fit search intent")
+    return R
+
+
+# ----------------------------------------------------------------------------- AEO
+
+def aeo_rules(c: Ctx) -> dict:
+    a = c.aeo
+    if not a:
+        return {}
+    R = {}
+    pages = a["pages"]
+    if len(pages) < 3:
+        for k in ("AEO-ANSWER-QHEADINGS", "AEO-ANSWER-DIRECT", "AEO-FORMAT-LISTS-TABLES", "AEO-FORMAT-SUMMARY", "AEO-FORMAT-DEFINITIONS"):
+            R[k] = NA("http_error", f"only {len(pages)} readable content pages; too few to judge")
+    else:
+        with_q = [p for p in pages if p["question_headings"]]
+        share = len(with_q) / len(pages)
+        R["AEO-ANSWER-QHEADINGS"] = F("fail" if not with_q else "warn" if share < 0.3 else "pass", "medium",
+                                      [p["url"] for p in pages if not p["question_headings"]] if share < 0.3 else [],
+                                      [ev("html", f"{len(with_q)} of {len(pages)} content pages use question-style headings ({a['summary']['question_headings_total']} in total)")],
+                                      review="restrict to informational pages and recount")
+        qa = [(p["url"], q) for p in pages for q in p["qa"]]
+        badq = [(u, q) for u, q in qa if set(q["flags"]) & {"first_answer_block_over_60_words", "opens_with_filler", "no_text_block_after_heading"}]
+        if not qa:
+            R["AEO-ANSWER-DIRECT"] = NA("not_applicable", "no question-style headings to evaluate (see AEO-ANSWER-QHEADINGS)")
+        elif badq:
+            R["AEO-ANSWER-DIRECT"] = F("fail" if len(badq) / len(qa) >= 0.3 else "warn", "medium", [u for u, _ in badq],
+                                       [ev("text", f"'{q['heading']}' -> {q['answer_words']} words, flags {q['flags']}: '{(q['answer_start'] or '')[:160]}'", u) for u, q in badq[:5]],
+                                       conf="medium", review="read each answer: a long block that opens with a one-sentence answer is fine")
+        else:
+            R["AEO-ANSWER-DIRECT"] = F("pass", ev=[ev("text", f"{len(qa)} question headings answered within 60 words")])
+        long_ = [p for p in pages if p["word_count"] > 800]
+        nosum = [p for p in long_ if not p["summary_headings"]]
+        R["AEO-FORMAT-SUMMARY"] = F("pass", ev=[ev("html", f"{len(long_)} long pages, all with a summary block" if long_ else "no pages over 800 words")]) if not nosum else \
+            F("warn", "low", [p["url"] for p in nosum], [ev("html", f"{p['word_count']} words, no summary/key-takeaways heading", p["url"]) for p in nosum[:5]])
+        noform = [p for p in pages if p["word_count"] > 400 and not (p["lists"] or p["tables"] or p["definition_lists"])]
+        R["AEO-FORMAT-LISTS-TABLES"] = F("warn", "low", [p["url"] for p in noform], [ev("html", f"{p['word_count']} words, no lists or tables", p["url"]) for p in noform[:5]],
+                                         conf="medium", review="only a finding where content is really comparisons/steps/specs") if noform else \
+            F("pass", ev=[ev("html", f"{a['summary']['pages_with_lists_or_tables']} pages use lists or tables")], review="spot-check that comparisons use tables")
+        defs = [p for p in pages if p["definition_sentences"]]
+        R["AEO-FORMAT-DEFINITIONS"] = F("warn", "low", [], [ev("text", f"{len(defs)} of {len(pages)} pages open with an 'X is a...' definition")], conf="low",
+                                        review="judge whether core terms/services are defined plainly; pass if so")
+    R["AEO-ANSWER-COVERAGE"] = NA("input_missing", "no target questions or keywords supplied") if not c.run.get("keywords") else \
+        F("warn", "low", [], [ev("text", f"keywords supplied: {c.run['keywords']}")], conf="low", review="compare common questions for these keywords with existing headings; list unanswered ones or pass")
+    # schema-backed checks
+    faq_items, qap_items, howto_items, lb_items = [], [], [], []
+    for p in (c.schema or {}).get("pages", []):
+        for it in p["items"]:
+            nt = set(it["nested_types"])
+            tgt = faq_items if "FAQPage" in nt else qap_items if "QAPage" in nt else howto_items if "HowTo" in nt else lb_items if ({"LocalBusiness"} & nt or any(t.endswith(("Store", "Restaurant", "Business")) for t in nt)) else None
+            if tgt is not None:
+                tgt.append((p["url"], it))
+    s = a["summary"]
+    faq_err = [(u, x) for u, it in faq_items for x in it["issues"] if x["severity"] == "error"]
+    if faq_err or s["faq_schema_without_visible_questions"]:
+        R["AEO-SCHEMA-FAQ"] = F("fail", "low", [u for u, _ in faq_err] + s["faq_schema_without_visible_questions"],
+                                [ev("schema", f"{x['path']}: {x['problem']} {x.get('value', '')}", u) for u, x in faq_err[:5]] +
+                                [ev("schema", "FAQPage markup but no visible question headings", u) for u in s["faq_schema_without_visible_questions"][:3]])
+    elif s["visible_faq_without_schema"]:
+        R["AEO-SCHEMA-FAQ"] = F("warn", "info", s["visible_faq_without_schema"], [ev("html", "3+ visible question headings, no FAQPage/QAPage markup", u) for u in s["visible_faq_without_schema"][:5]],
+                                review="optional: markup helps parsing but earns no Google rich result since 2026-05-07")
+    elif faq_items:
+        R["AEO-SCHEMA-FAQ"] = F("pass", ev=[ev("schema", f"valid FAQPage markup matching visible text on {len(faq_items)} page(s)")])
+    else:
+        R["AEO-SCHEMA-FAQ"] = NA("not_applicable", "no FAQ content or FAQPage markup found")
+    qerr = [(u, x) for u, it in qap_items for x in it["issues"] if x["severity"] == "error"]
+    R["AEO-SCHEMA-QAPAGE"] = (F("fail", "low", [u for u, _ in qerr], [ev("schema", x["problem"], u) for u, x in qerr[:5]]) if qerr else
+                              F("pass", ev=[ev("schema", f"valid QAPage on {len(qap_items)} page(s)")]) if qap_items else
+                              NA("not_applicable", "no user-generated single-question pages detected"))
+    herr = [(u, x) for u, it in howto_items for x in it["issues"] if x["severity"] == "error"]
+    R["AEO-SCHEMA-HOWTO"] = (F("warn", "info", [u for u, _ in herr], [ev("schema", x["problem"], u) for u, x in herr[:5]]) if herr else
+                             F("pass", ev=[ev("schema", f"valid HowTo on {len(howto_items)} page(s); note HowTo rich results are retired")]) if howto_items else
+                             NA("not_applicable", "no HowTo markup; review step-by-step pages manually if any"))
+    entity_pages = [p for p in pages if urllib.parse.urlsplit(p["url"]).path in ("/", "") or "about" in p["url"]]
+    R["AEO-ENTITY-CLARITY"] = F("warn", "medium", [p["url"] for p in entity_pages],
+                                [ev("text", f"opening: '{p['intro_first_60_words'][:250]}'", p["url"]) for p in entity_pages[:3]] or [ev("text", "home/about pages not readable")],
+                                conf="low", review="judge who/what/where from the quoted openings; set pass if all three are plain") if entity_pages else NA("http_error", "home and about pages not readable")
+    R["AEO-VOICE-SPEAKABLE"] = F("pass", ev=[ev("schema", f"speakable on {s['speakable_pages'][:3]}")]) if s["speakable_pages"] else \
+        NA("not_applicable", "speakable is a beta for news publishers; confirm the site does not publish news")
+    fl = sorted(q["flesch"] for p in pages for q in p["qa"] if q["flesch"] is not None)
+    if not fl:
+        R["AEO-VOICE-READABILITY"] = NA("not_applicable", "no English answer blocks long enough to score")
+    else:
+        med = fl[len(fl) // 2]
+        R["AEO-VOICE-READABILITY"] = F("warn" if med < 50 else "pass", "low", [], [ev("metric", f"median Flesch reading ease of {len(fl)} answer blocks", value=med)])
+    biz = a["business_data"]
+    if biz["phone_variants"] > 1 or lb_items:
+        R["AEO-LOCAL-NAP"] = F("warn" if biz["phone_variants"] > 1 else "pass", "medium", [u for v in biz["phones_seen"].values() for u in v],
+                               [ev("text", f"phone {k} on {v[:3]}") for k, v in biz["phones_seen"].items()][:5], conf="medium",
+                               review="decide if the business is local and whether variants are separate departments; not_applicable if not local")
+        lerr = [(u, x) for u, it in lb_items for x in it["issues"]]
+        R["AEO-LOCAL-SCHEMA"] = F("warn", "low", [], [ev("schema", "no LocalBusiness markup found")], review="not_applicable if not a local business") if not lb_items else \
+            (F("fail" if any(x["severity"] == "error" for _, x in lerr) else "warn", "low", [u for u, _ in lerr], [ev("schema", x["problem"], u) for u, x in lerr[:5]]) if lerr else
+             F("pass", ev=[ev("schema", f"LocalBusiness markup complete on {len(lb_items)} page(s)")]))
+    else:
+        R["AEO-LOCAL-NAP"] = NA("not_applicable", "no local business signals (address/phone variants or LocalBusiness markup); confirm the business is not local")
+        R["AEO-LOCAL-SCHEMA"] = NA("not_applicable", "no local business signals; confirm the business is not local")
+    return R
+
+
+# ----------------------------------------------------------------------------- GEO
+
+def geo_rules(c: Ctx) -> dict:
+    g = c.geo
+    if not g:
+        return {}
+    R = {}
+    if c.robots:
+        bots = c.robots["bots"]
+        srch = [b for b in bots if b["purpose"] in ("search", "user") and not b["seo_bot"] and b["blocked_paths"]]
+        trn = [b for b in bots if b["purpose"] in ("training", "control") and b["blocked_paths"]]
+        R["GEO-ACCESS-AI-SEARCH-BOTS"] = F("fail" if any("/" in b["blocked_paths"] for b in srch) else "warn", "high", [],
+                                           [ev("robots", f"{b['token']} ({b['operator']}, {b['purpose']}) blocked from {b['blocked_paths']} via group '{next(v['group'] for v in b['verdicts'] if not v['allowed'])}' rule '{next(v['rule'] for v in b['verdicts'] if not v['allowed'])}'") for b in srch],
+                                           review="confirm with owner whether this block is intentional") if srch else \
+            F("pass", ev=[ev("robots", f"AI search/user agents allowed on {c.robots['paths_tested']} (tokens as of {c.robots['tokens_as_of']})")])
+        R["GEO-ACCESS-AI-TRAINING-BOTS"] = F("warn", "info", [], [ev("robots", f"{b['token']} ({b['operator']}) blocked from {b['blocked_paths']}") for b in trn]) if trn else \
+            F("pass", ev=[ev("robots", "no AI training crawlers blocked")])
+    else:
+        R["GEO-ACCESS-AI-SEARCH-BOTS"] = NA("tool_unavailable", "robots_check did not run")
+        R["GEO-ACCESS-AI-TRAINING-BOTS"] = NA("tool_unavailable", "robots_check did not run")
+    if not c.ua:
+        R["GEO-ACCESS-FIREWALL"] = NA("tool_unavailable", "ua_access_check did not run")
+    else:
+        diffs = [(r["url"], d) for r in c.ua["results"] for d in r["differences"]]
+        allowed_blocked = []
+        for u, d in diffs:
+            tok = d.split(":")[0]
+            rb = next((b for b in (c.robots or {}).get("bots", []) if b["token"] == tok), None)
+            if not rb or not rb["blocked_paths"]:
+                allowed_blocked.append((u, d))
+        R["GEO-ACCESS-FIREWALL"] = F("fail", "high", [u for u, _ in allowed_blocked], [ev("http", d, u) for u, d in allowed_blocked[:6]], conf="medium") if allowed_blocked else \
+            F("pass", ev=[ev("http", f"AI user agents received the same responses as a browser on {len(c.ua['results'])} URL(s)" + (f"; differences only where robots.txt already blocks: {[d for _, d in diffs][:3]}" if diffs else ""))], conf="medium")
+    lt = (c.llms or {}).get("llms.txt")
+    if not lt:
+        R["GEO-ACCESS-LLMSTXT"] = NA("tool_unavailable", "llms_txt_check did not run")
+    elif lt.get("status") != 200 or lt.get("note"):
+        R["GEO-ACCESS-LLMSTXT"] = F("warn", "info", [], [ev("llms_txt", f"/llms.txt status {lt.get('status')} {lt.get('note', '')}".strip(), lt["url"])])
+    else:
+        iss = lt["check"]["issues"] + [f"link {x['url']} -> {x['status']}" for x in lt.get("link_status", []) if x["status"] != 200]
+        R["GEO-ACCESS-LLMSTXT"] = F("warn", "low", [], [ev("llms_txt", i, lt["url"]) for i in iss[:6]]) if iss else \
+            F("pass", ev=[ev("llms_txt", f"valid: {lt['check']['link_count']} links in {len(lt['check']['sections'])} sections", lt["url"])])
+    low = g["summary"]["low_raw_text_pages"]
+    sus = [x["url"] for x in (c.seo or {}).get("js_dependent_suspects", [])]
+    rr = [r for r in (c.render or {}).get("results", []) if r.get("share_visible_without_js") is not None and r["share_visible_without_js"] < 0.5]
+    js = list(dict.fromkeys(sus + [r["url"] for r in rr]))
+    if js:
+        R["GEO-ACCESS-NOJS"] = F("fail", "high", js, [ev("render", f"raw {r['raw_words']} words vs rendered {r['rendered_words']}", r["url"]) for r in rr[:3]] +
+                                 [ev("html", "little text in raw HTML and an empty app root or script-heavy shell", u) for u in sus[:3]],
+                                 conf="high" if rr else "medium", review="confirm these are key pages")
+    elif low:
+        R["GEO-ACCESS-NOJS"] = F("warn", "medium", low, [ev("html", "under 100 words in raw HTML", u) for u in low[:5]], conf="low",
+                                 review="these may just be short pages; pass if content is complete without JavaScript")
+    else:
+        R["GEO-ACCESS-NOJS"] = F("pass", ev=[ev("html", f"all {g['summary']['pages_analysed']} content pages have substantial text in raw HTML")], conf="high" if c.render and c.render.get("assessed") else "medium")
+    sem = g["summary"]["pages_without_main_or_article"]
+    n = g["summary"]["pages_analysed"] or 1
+    R["GEO-HTML-SEMANTIC"] = F("warn", "low", sem, [ev("html", "no <main> or <article> element", u) for u in sem[:5]]) if len(sem) / n > 0.5 else \
+        F("pass", ev=[ev("html", f"{n - len(sem)} of {n} pages use <main> or <article>")])
+    st, ss = g["summary"]["statistics_blocks"], g["summary"]["statistics_with_source"]
+    ex = [(p["url"], e) for p in g["pages"] for e in p["statistic_examples"] if not e["sourced"]]
+    if st == 0:
+        R["GEO-CITE-STATS"] = NA("not_applicable", "no statistics found in content")
+    else:
+        share = ss / st
+        R["GEO-CITE-STATS"] = F("fail" if share < 0.2 and st >= 5 else "warn", "medium", [u for u, _ in ex], [ev("text", f"unsourced: '{e['text'][:180]}'", u) for u, e in ex[:5]] +
+                                [ev("metric", f"{ss} of {st} statistic blocks have a source nearby", value=round(share, 2))]) if share < 0.5 else \
+            F("pass", ev=[ev("metric", f"{ss} of {st} statistic blocks have a source nearby", value=round(share, 2))])
+    info = [p for p in g["pages"] if p["raw_html_words"] >= 300]
+    noout = [p for p in info if p["outbound_links"] == 0]
+    R["GEO-CITE-OUTBOUND"] = F("warn", "low", [p["url"] for p in noout], [ev("html", f"{p['raw_html_words']} words, no outbound links", p["url"]) for p in noout[:5]], conf="medium",
+                               review="only informational pages making factual claims count") if noout else \
+        (F("pass", ev=[ev("html", f"{len(info)} long pages all cite outside sources")]) if info else NA("not_applicable", "no long informational pages"))
+    na_ = g["summary"]["pages_without_author_signal"]
+    R["GEO-CITE-AUTHOR"] = F("warn", "medium", na_, [ev("html", "no author in markup, meta, byline or rel=author", u) for u in na_[:5]], conf="medium",
+                             review="limit to articles/guides/advice; fail for money/health/legal topics") if na_ else F("pass", ev=[ev("html", "every content page names an author")])
+    e = g["entity"]
+    miss = [x for x, ok in (("about page", e["has_about_page"]), ("contact page", e["has_contact_page"])) if not ok]
+    R["GEO-CITE-TRUST-PAGES"] = F("fail", "medium", [], [ev("html", f"no {m} found among crawled URLs") for m in miss], conf="medium",
+                                  review="check footer links and non-standard URLs before confirming") if miss else F("pass", ev=[ev("html", "about and contact pages found")])
+    hv = g["summary"]["high_vague_claim_pages"]
+    R["GEO-CLAIM-SPECIFICITY"] = F("warn", "medium", [x["url"] for x in hv], [ev("text", f"{x['vague']} vague claims, e.g. {x['examples'][:4]}", x["url"]) for x in hv[:5]],
+                                   conf="medium", review="quote 2-3 sentences and say which specifics are missing; fail if on home page") if hv else \
+        F("pass", ev=[ev("text", "no pages with dense unsupported superlatives")], review="skim the home page for unquotable claims")
+    R["GEO-CLAIM-FACTS-PAGE"] = F("warn", "low", [], [ev("html", "about page present: %s" % e["has_about_page"])], conf="low",
+                                  review="read the about page: pass if founding year, location, offer, audience and key numbers are stated plainly")
+    orgs = [it for p in (c.schema or {}).get("pages", []) for it in p["items"] if set(it["nested_types"]) & {"Organization", "Corporation", "Person"} or any(t.endswith("Business") for t in it["nested_types"])]
+    if not orgs:
+        R["GEO-ENTITY-ORG-SCHEMA"] = F("fail", "medium", [], [ev("schema", "no Organization or Person markup on any crawled page")])
+    else:
+        gaps = sorted({x["problem"] for it in orgs for x in it["issues"] if x["type"] in ("Organization", "Person") and any(k in x["problem"] for k in ("url", "logo", "description", "name"))})
+        R["GEO-ENTITY-ORG-SCHEMA"] = F("warn", "medium", [], [ev("schema", gp) for gp in gaps[:6]]) if gaps else F("pass", ev=[ev("schema", f"{len(orgs)} identity item(s) with name, url, logo, description")])
+    names = e["organization_schema_names"]
+    variants = {k for k in e["title_brand_suffixes_and_site_names"]} | set(names)
+    norm = {v.replace("og:site_name=", "").strip().lower() for v in variants}
+    R["GEO-ENTITY-NAME"] = F("warn", "low", [], [ev("text", f"brand variants seen: {sorted(variants)[:8]}")], conf="low",
+                             review="ignore page-topic suffixes; warn only for real brand spelling differences") if len(norm) > 1 else \
+        F("pass", ev=[ev("text", f"brand written consistently: {sorted(variants)[:3]}")])
+    sa, auth = e["sameAs"], e["sameAs_authoritative"]
+    R["GEO-ENTITY-SAMEAS"] = F("fail", "medium", [], [ev("schema", "no sameAs links in Organization/Person markup")]) if not sa else \
+        (F("pass", ev=[ev("schema", f"sameAs: {sa[:6]}")]) if any(k in s for s in auth for k in ("wikipedia", "wikidata", "crunchbase", "mca.gov", "orcid")) else
+         F("warn", "medium", [], [ev("schema", f"sameAs only to {sa[:6]}; no knowledge-base profile")], review="warn only if such a profile exists or could exist"))
+    nd = g["summary"]["pages_without_any_date"]
+    R["GEO-FRESH-DATES"] = F("warn", "low", nd, [ev("html", "no visible or machine-readable date", u) for u in nd[:5]], conf="medium",
+                             review="count only articles, guides, pricing and stats pages; pass if those are dated") if len(nd) / n > 0.3 else \
+        F("pass", ev=[ev("html", f"{n - len(nd)} of {n} pages carry a date")])
+    old = g["summary"]["pages_older_than_2y"]
+    R["GEO-FRESH-STALE"] = F("warn", "low", old, [ev("metric", "newest date over 730 days old", u) for u in old[:5]], review="keep only key pages") if old else \
+        F("pass", ev=[ev("metric", "no dated pages older than two years")])
+    return R
+
+
+RULES = {"seo": seo_rules, "aeo": aeo_rules, "geo": geo_rules}
+XREF = {
+    "seo": [("GEO-ACCESS-NOJS", "geo-audit", "Content that needs JavaScript also delays or risks indexing.", lambda c: bool((c.seo or {}).get("js_dependent_suspects"))),
+            ("AEO-SCHEMA-FAQ", "aeo-audit", "FAQPage markup is assessed by the AEO audit.", lambda c: "FAQPage" in (c.schema or {}).get("summary", {}).get("type_counts", {}))],
+    "aeo": [("SEO-CRAWL-NOINDEX", "seo-audit", "noindexed pages cannot be chosen as answers.", lambda c: bool((c.seo or {}).get("noindex_pages"))),
+            ("SEO-ONPAGE-HEADINGS", "seo-audit", "Heading hierarchy problems on answer pages.", lambda c: bool((c.seo or {}).get("headings")))],
+    "geo": [("SEO-CRAWL-ROBOTS", "seo-audit", "Search-engine indexes feed AI Overviews and Bing-grounded assistants.", lambda c: True),
+            ("AEO-ENTITY-CLARITY", "aeo-audit", "Plain who/what/where openings also make the brand easier to describe accurately.", lambda c: True)],
+}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--run-dir", required=True)
+    ap.add_argument("--skill", required=True, choices=["seo", "aeo", "geo"])
+    a = ap.parse_args()
+    c = Ctx(a.run_dir)
+    reg = json.load(open(os.path.join(SHARED, "finding-ids.json"), encoding="utf-8"))
+    skill = NAMES[a.skill]
+    decided = RULES[a.skill](c)
+    findings, review = [], []
+    walls = c.meta.get("walls", [])
+    for item in [i for i in reg["ids"] if i["skill"] == skill]:
+        r = decided.get(item["id"])
+        if r is None:
+            src = {"seo": "seo_signals.json", "aeo": "aeo_signals.json", "geo": "geo_signals.json"}[a.skill]
+            r = NA("tool_unavailable", f"{src} missing or failed; see run.json helpers")
+        f = {"id": item["id"], "category": item["category"], "title": item["title"], "status": r["status"],
+             "severity": r["severity"], "confidence": r["confidence"], "evidence_method": item["method"],
+             "evidence": r["evidence"] or [ev("metric", "check ran; see signals")], "affected_urls": r["urls"][:50],
+             "affected_count": max(r["count"], len(r["urls"][:50]))}
+        if r["status"] in ("fail", "warn"):
+            f["impact"] = f"DRAFT: explain how '{item['title'].lower()}' weakens eligibility or signals, citing the evidence."
+            f["recommendation"] = "DRAFT: concrete fix, naming files when the repo is available."
+            review.append({"id": item["id"], "why": r["review"] or "write impact and recommendation; confirm severity"})
+        elif r["review"]:
+            review.append({"id": item["id"], "why": r["review"]})
+        if r["na"]:
+            f["not_assessed_reason"] = r["na"]
+        findings.append(f)
+    start = c.meta.get("start_url") or c.run.get("url")
+    result = {
+        "schema_version": "1.0.0",
+        "audit": {"skill": skill, "skill_version": SKILL_VERSION, "run_id": c.run.get("run_id", "run-001"),
+                  "started_at": c.run.get("started_at") or dt.datetime.now(dt.timezone.utc).isoformat(),
+                  "finished_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+                  "target": {"url": start, "domain": c.run.get("domain"), "repo": c.run.get("repo"), "repo_commit": None,
+                             "keywords": c.run.get("keywords") or []},
+                  "crawl": {"user_agent": c.meta.get("user_agent", ""), "max_pages": c.meta.get("max_pages", 200),
+                            "delay_s": c.meta.get("delay_s", 1.0), "pages_fetched": c.pages, "robots_respected": True,
+                            "stopped_reason": c.meta.get("stopped_reason"), "blocked_by_robots": len(c.meta.get("blocked_by_robots", [])),
+                            "login_or_bot_walls": len(walls), "rate_limited": len(c.meta.get("rate_limited", [])),
+                            "crawl_dir": os.path.join(a.run_dir, "crawl")}},
+        "score": {"overall": None, "method": "scoring.md v1.0", "categories": [{"category": "pending", "weight": 0, "score": None, "assessed_checks": 0, "not_assessed_checks": 0}]},
+        "summary": {"headline": "DRAFT headline: replace with a plain-language summary.", "counts": {k: 0 for k in ("critical", "high", "medium", "low", "info", "pass", "not_assessed")}},
+        "findings": findings,
+        "cross_references": [{"finding_id": i, "owner_skill": o, "why_relevant": w} for i, o, w, cond in XREF[a.skill] if cond(c)],
+        "comparison": None,
+        "disclaimer": DISCLAIMER,
+    }
+    od = os.path.join(a.run_dir, a.skill)
+    os.makedirs(od, exist_ok=True)
+    json.dump(result, open(os.path.join(od, "result.json"), "w", encoding="utf-8"), indent=2, ensure_ascii=False)
+    json.dump({"must_review": review, "rule": "Replace every 'DRAFT' text. Change any status the evidence does not support. Never upgrade not_assessed to pass."},
+              open(os.path.join(od, "review.json"), "w", encoding="utf-8"), indent=2)
+    print(json.dumps({"result": os.path.join(od, "result.json"), "findings": len(findings), "to_review": len(review),
+                      "statuses": {s: sum(1 for f in findings if f["status"] == s) for s in ("fail", "warn", "pass", "not_assessed")}}))
+
+
+if __name__ == "__main__":
+    main()
