@@ -8,6 +8,8 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   // pdfkit reads its font files from disk at runtime, so it must not be bundled.
   serverExternalPackages: ["pdfkit"],
+  // pdfkit loads its standard fonts with a dynamic require, which file tracing misses.
+  outputFileTracingIncludes: { "/api/runs/[id]/download": ["./node_modules/pdfkit/js/standard-fonts/**"] },
   async headers() {
     return [
       {
