@@ -31,7 +31,7 @@ export function LoginForm({ next, error }: { next: string; error?: string }) {
       {error && <Notice tone="critical" title="That sign-in link didn't work">It may have expired or been used already. Send a new one below.</Notice>}
       {state === "failed" && <Notice tone="critical" title="We couldn't send the link">Check the email address and try again.</Notice>}
       <form onSubmit={sendLink} className="space-y-4">
-        <Field label="Work email">
+        <Field label="Email">
           <input type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} className={inputClass} placeholder="you@company.com" />
         </Field>
         <Button type="submit" className="w-full" disabled={state === "sending"}>
