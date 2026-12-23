@@ -29,7 +29,7 @@ export function LoginForm({ next, error }: { next: string; error?: string }) {
   return (
     <div className="space-y-6">
       {error && <Notice tone="critical" title="That sign-in link didn't work">It may have expired or been used already, or it was opened in a different browser from the one that asked for it. Send a new one below and open it in this same browser.</Notice>}
-      {state === "limited" && <Notice tone="critical" title="Too many links sent">We've sent several sign-in links in a short time. Please wait a few minutes, then try again.</Notice>}
+      {state === "limited" && <Notice tone="critical" title="Too many links sent">We&apos;ve sent several sign-in links in a short time. Please wait a few minutes, then try again.</Notice>}
       {state === "failed" && <Notice tone="critical" title="We couldn't send the link">Check the email address and try again.</Notice>}
       <form onSubmit={sendLink} className="space-y-4">
         <Field label="Email">

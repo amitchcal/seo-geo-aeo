@@ -4,8 +4,8 @@ import { supabaseServer } from "@/lib/supabase/server";
 // Exchanges the sign-in code for a session, then continues to ?next= (same-site paths only).
 export async function GET(req: NextRequest) {
   const code = req.nextUrl.searchParams.get("code");
-  const nextParam = req.nextUrl.searchParams.get("next") ?? "/sites";
-  const next = nextParam.startsWith("/") && !nextParam.startsWith("//") ? nextParam : "/sites";
+  const nextParam = req.nextUrl.searchParams.get("next") ?? "/start";
+  const next = nextParam.startsWith("/") && !nextParam.startsWith("//") ? nextParam : "/start";
   if (code) {
     const supabase = await supabaseServer();
     const { error } = await supabase.auth.exchangeCodeForSession(code);

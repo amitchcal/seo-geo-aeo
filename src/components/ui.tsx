@@ -49,12 +49,11 @@ export function AppHeader({ workspace }: { workspace?: string }) {
   return (
     <header className="border-b border-rule bg-surface">
       <div className="mx-auto flex max-w-5xl items-center justify-between px-6 py-4">
-        <Link href="/sites" className="font-serif text-lg font-semibold">{APP_NAME}</Link>
+        <Link href="/start" className="font-serif text-lg font-semibold">{APP_NAME}</Link>
         <nav className="flex items-center gap-6 text-sm">
           {workspace && <span className="text-ink-muted">{workspace}</span>}
+          <Link href="/start" className="hover:text-accent">New audit</Link>
           <Link href="/sites" className="hover:text-accent">Sites</Link>
-          <Link href="/settings/plan" className="hover:text-accent">Plan and usage</Link>
-          <form action="/auth/signout" method="post"><button className="hover:text-accent">Sign out</button></form>
         </nav>
       </div>
     </header>

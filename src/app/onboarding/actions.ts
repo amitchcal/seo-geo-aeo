@@ -23,5 +23,5 @@ export async function createWorkspaceAction(form: FormData) {
     p_country: parsed.data.country,
   });
   (await cookies()).set("org", row.org_id, { httpOnly: true, sameSite: "lax", secure: true, path: "/" });
-  redirect("/sites");
+  redirect("/start");
 }

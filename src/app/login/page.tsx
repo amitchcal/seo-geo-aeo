@@ -11,7 +11,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
       <h1 className="text-3xl font-semibold">Sign in to {APP_NAME}</h1>
       <p className="mt-3 text-ink-muted">We’ll email you a sign-in link. No password to remember.</p>
       <div className="mt-8">
-        <LoginForm next={next?.startsWith("/") ? next : "/sites"} error={error} />
+        <LoginForm next={next?.startsWith("/") ? next : "/start"} error={error} />
       </div>
     </main>
   );

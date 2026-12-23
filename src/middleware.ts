@@ -3,7 +3,7 @@ import { createServerClient } from "@supabase/ssr";
 
 // Refreshes the Supabase session cookie and sends signed-out visitors to /login.
 // Pages and API routes still check the user and entitlements themselves.
-const PROTECTED = ["/sites", "/runs", "/onboarding", "/settings"];
+const PROTECTED = ["/start", "/sites", "/runs", "/onboarding", "/settings"];
 
 export async function middleware(req: NextRequest) {
   let res = NextResponse.next({ request: req });
@@ -22,6 +22,12 @@ export async function middleware(req: NextRequest) {
     },
   );
   const { data } = await supabase.auth.getUser();
+  // Signed-in visitors skip the marketing page and go straight to the audit box.
+  if (data.user && req.nextUrl.pathname === "/") {
+    const url = req.nextUrl.clone();
+    url.pathname = "/start";
+    return NextResponse.redirect(url);
+  }
   if (!data.user && PROTECTED.some((p) => req.nextUrl.pathname.startsWith(p))) {
     const url = req.nextUrl.clone();
     url.pathname = "/login";

@@ -9,7 +9,7 @@ export const metadata: Metadata = { title: "Set up your workspace" };
 
 export default async function OnboardingPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   if (!(await currentUser())) redirect("/login");
-  if (await currentWorkspace()) redirect("/sites");
+  if (await currentWorkspace()) redirect("/start");
   const { error } = await searchParams;
   return (
     <main className="mx-auto max-w-md px-6 py-20">

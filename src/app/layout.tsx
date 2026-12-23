@@ -1,10 +1,12 @@
 import type { Metadata } from "next";
-import { IBM_Plex_Sans, Source_Serif_4 } from "next/font/google";
 import { APP_NAME } from "@/lib/config";
 import "./globals.css";
 
-const plex = IBM_Plex_Sans({ variable: "--font-plex", subsets: ["latin"], weight: ["400", "500", "600"] });
-const serif = Source_Serif_4({ variable: "--font-serif", subsets: ["latin"], weight: ["500", "600"] });
+// System fonts: a Google Fonts download at build time made Vercel builds fail at random.
+const fonts = {
+  "--font-plex": '"IBM Plex Sans", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif',
+  "--font-serif": '"Source Serif 4", Georgia, Cambria, "Times New Roman", serif',
+} as React.CSSProperties;
 
 export const metadata: Metadata = {
   title: { default: APP_NAME, template: `%s · ${APP_NAME}` },
@@ -14,7 +16,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="en">
-      <body className={`${plex.variable} ${serif.variable} antialiased min-h-screen`}>{children}</body>
+      <body style={fonts} className="antialiased min-h-screen">{children}</body>
     </html>
   );
 }
