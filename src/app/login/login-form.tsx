@@ -22,13 +22,13 @@ export function LoginForm({ next, error }: { next: string; error?: string }) {
   if (state === "sent") {
     return (
       <Notice title="Check your email">
-        We sent a sign-in link to {email}. It works once and expires in an hour. You can close this tab.
+        We sent a sign-in link to {email}. It works once, expires in an hour, and must be opened in this same browser.
       </Notice>
     );
   }
   return (
     <div className="space-y-6">
-      {error && <Notice tone="critical" title="That sign-in link didn't work">It may have expired or been used already. Send a new one below.</Notice>}
+      {error && <Notice tone="critical" title="That sign-in link didn't work">It may have expired or been used already, or it was opened in a different browser from the one that asked for it. Send a new one below and open it in this same browser.</Notice>}
       {state === "failed" && <Notice tone="critical" title="We couldn't send the link">Check the email address and try again.</Notice>}
       <form onSubmit={sendLink} className="space-y-4">
         <Field label="Email">
