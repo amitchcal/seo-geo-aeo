@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://accelpro.local/schemas/site-audit-result/1.0.0",
-  "title": "Site audit result (seo-audit, aeo-audit, geo-audit)",
+  "title": "Site audit result (seo-audit, aeo-audit, geo-audit, quality-audit)",
   "description": "One result.json per skill per run. Finding ids are stable across runs so audit-loop can match them. Version 1.0.0.",
   "type": "object",
   "additionalProperties": false,
@@ -13,7 +13,7 @@
       "additionalProperties": false,
       "required": ["skill", "skill_version", "run_id", "started_at", "finished_at", "target", "crawl"],
       "properties": {
-        "skill": { "enum": ["seo-audit", "aeo-audit", "geo-audit"] },
+        "skill": { "enum": ["seo-audit", "aeo-audit", "geo-audit", "quality-audit"] },
         "skill_version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+$" },
         "run_id": { "type": "string", "pattern": "^run-\\d{3}$", "description": "run-001, run-002 ... per site; audit-loop increments it" },
         "started_at": { "type": "string", "format": "date-time" },
@@ -109,7 +109,7 @@
         "required": ["finding_id", "owner_skill", "why_relevant"],
         "properties": {
           "finding_id": { "$ref": "#/$defs/finding_id" },
-          "owner_skill": { "enum": ["seo-audit", "aeo-audit", "geo-audit"] },
+          "owner_skill": { "enum": ["seo-audit", "aeo-audit", "geo-audit", "quality-audit"] },
           "why_relevant": { "type": "string" }
         }
       }
@@ -141,7 +141,7 @@
     }
   },
   "$defs": {
-    "finding_id": { "type": "string", "pattern": "^(SEO|AEO|GEO)-[A-Z]+(-[A-Z0-9]+)+$" },
+    "finding_id": { "type": "string", "pattern": "^(SEO|AEO|GEO|QLT)-[A-Z][A-Z0-9]*(-[A-Z0-9]+)+$" },
     "finding": {
       "type": "object",
       "additionalProperties": false,

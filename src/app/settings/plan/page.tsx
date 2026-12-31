@@ -56,7 +56,7 @@ export default async function PlanPage({ searchParams }: { searchParams: Promise
 
         <section>
           <h2 className="text-xl font-semibold">Plans</h2>
-          <p className="mt-1 text-sm text-ink-muted">One audit checks one site for SEO, AEO and GEO together.</p>
+          <p className="mt-1 text-sm text-ink-muted">One audit checks one site for SEO, AEO, GEO and website quality together.</p>
           <table className="mt-4 w-full border-collapse overflow-hidden rounded-lg border border-rule bg-surface text-sm">
             <thead className="bg-paper text-left text-ink-muted">
               <tr>

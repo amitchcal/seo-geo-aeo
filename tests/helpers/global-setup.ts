@@ -12,7 +12,7 @@ export default async function setup() {
   await db.query("drop schema if exists audit cascade; drop schema if exists public cascade; drop schema if exists auth cascade; create schema public;");
   const root = path.resolve(__dirname, "../..");
   await db.query(readFileSync(path.join(root, "supabase/test/auth_stub.sql"), "utf8"));
-  for (const f of ["0001_licensing.sql", "0002_sites_and_runs.sql", "0003_runner.sql", "0004_schedules.sql"]) {
+  for (const f of ["0001_licensing.sql", "0002_sites_and_runs.sql", "0003_runner.sql", "0004_schedules.sql", "0005_owner_access.sql", "0006_quality_and_research.sql"]) {
     await db.query(readFileSync(path.join(root, "supabase/migrations", f), "utf8"));
   }
   await db.end();

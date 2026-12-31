@@ -12,8 +12,8 @@ import { applyEdits, assignTaskIds, draftLeftovers, ReviewError, type Reviewer, 
 // All script traffic goes through the egress proxy (HTTP_PROXY/HTTPS_PROXY), which applies
 // the private-address rules. The scripts never see the app's secrets: their env is built from scratch.
 
-export type SkillKey = "seo" | "aeo" | "geo";
-export const SKILL_KEY: Record<string, SkillKey> = { "seo-audit": "seo", "aeo-audit": "aeo", "geo-audit": "geo" };
+export type SkillKey = "seo" | "aeo" | "geo" | "quality";
+export const SKILL_KEY: Record<string, SkillKey> = { "seo-audit": "seo", "aeo-audit": "aeo", "geo-audit": "geo", "quality-audit": "quality" };
 
 export type Stage = "crawling" | "analyzing" | "scoring" | "saving";
 
@@ -54,18 +54,19 @@ export class PipelineError extends Error {
   }
 }
 
-const SKILL_DIR: Record<SkillKey, string> = { seo: "seo-audit", aeo: "aeo-audit", geo: "geo-audit" };
+const SKILL_DIR: Record<SkillKey, string> = { seo: "seo-audit", aeo: "aeo-audit", geo: "geo-audit", quality: "quality-audit" };
 const SIGNALS: Record<SkillKey, string[]> = {
   seo: ["seo_signals.json", "schema.json", "robots.json", "cwv.json", "render.json"],
   aeo: ["aeo_signals.json", "schema.json"],
   geo: ["geo_signals.json", "schema.json", "robots.json", "llms.json", "ua_access.json", "render.json"],
+  quality: ["quality_signals.json", "cwv.json"],
 };
 const SIGNAL_CAP = 30_000; // characters per signals file sent to the reviewer
 const CONTEXT_CAP = 120_000;
 
 interface Proc { code: number | null; stdout: string; stderr: string }
 
-function runPython(python: string, script: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number, signal?: AbortSignal): Promise<Proc> {
+export function runPython(python: string, script: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number, signal?: AbortSignal): Promise<Proc> {
   return new Promise((resolve, reject) => {
     // -E -s: ignore PYTHON* variables and user site-packages.
     const child = spawn(python, ["-E", "-s", script, ...args], { env, signal, stdio: ["ignore", "pipe", "pipe"] });
@@ -79,7 +80,21 @@ function runPython(python: string, script: string, args: string[], env: NodeJS.P
   });
 }
 
-async function readJson<T = unknown>(p: string): Promise<T | null> {
+/** Environment for the Python scripts, built from scratch so they never see the app's secrets. */
+export function scriptEnvironment(proxyUrl: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  return {
+    PATH: process.env.PATH ?? "/usr/bin:/bin",
+    HOME: tmpdir(),
+    LANG: "C.UTF-8",
+    PYTHONIOENCODING: "utf-8",
+    HTTP_PROXY: proxyUrl, http_proxy: proxyUrl,
+    HTTPS_PROXY: proxyUrl, https_proxy: proxyUrl,
+    NO_PROXY: "", no_proxy: "",
+    ...extra,
+  } as unknown as NodeJS.ProcessEnv;
+}
+
+export async function readJson<T = unknown>(p: string): Promise<T | null> {
   try { return JSON.parse(await readFile(p, "utf8")) as T; } catch { return null; }
 }
 
@@ -121,16 +136,7 @@ export async function runPipeline(input: PipelineInput, deps: PipelineDeps): Pro
   const scripts = path.join(skillsDir, "shared", "scripts");
   const python = deps.python ?? process.env.AUDIT_PYTHON ?? "python3";
   const stage = async (s: Stage, m: string, pct: number) => { await deps.onStage?.(s, m, pct); };
-  const env = {
-    PATH: process.env.PATH ?? "/usr/bin:/bin",
-    HOME: tmpdir(),
-    LANG: "C.UTF-8",
-    PYTHONIOENCODING: "utf-8",
-    HTTP_PROXY: deps.proxyUrl, http_proxy: deps.proxyUrl,
-    HTTPS_PROXY: deps.proxyUrl, https_proxy: deps.proxyUrl,
-    NO_PROXY: "", no_proxy: "",
-    ...deps.scriptEnv,
-  } as unknown as NodeJS.ProcessEnv;
+  const env = scriptEnvironment(deps.proxyUrl, deps.scriptEnv);
 
   const work = await mkdtemp(path.join(tmpdir(), "audit-"));
   const outRoot = path.join(work, "out");

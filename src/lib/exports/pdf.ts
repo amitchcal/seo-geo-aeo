@@ -10,7 +10,7 @@ const MUTED = "#556372";
 const ACCENT = "#0f4c5c";
 const CRITICAL = "#c2410c";
 const RULE = "#e2dfd7";
-const NAME = { "seo-audit": "SEO · Search engine optimization", "aeo-audit": "AEO · Answer engine optimization", "geo-audit": "GEO · Generative engine optimization" } as const;
+const NAME = { "seo-audit": "SEO · Search engine optimization", "aeo-audit": "AEO · Answer engine optimization", "geo-audit": "GEO · Generative engine optimization", "quality-audit": "Website quality" } as const;
 
 /** The built-in fonts cover Latin-1 only: map common typography to plain characters. */
 export function pdfSafe(s: unknown): string {
@@ -58,7 +58,7 @@ export function runPdf(reports: Report[], ctx: ExportContext & { runLabel: strin
   if (!priorities.length) body("Nothing urgent. Every check that ran passed.", MUTED);
   priorities.forEach((p, i) => {
     doc.font("Helvetica-Bold").fontSize(11).fillColor(p.severity === "critical" ? CRITICAL : INK).text(t(`${i + 1}. ${p.title}`), { width });
-    body(`${p.skill.split("-")[0].toUpperCase()} - ${SEVERITY_LABEL[p.severity]}${p.affected_count ? ` - ${p.affected_count} pages` : ""}`, MUTED, 9);
+    body(`${NAME[p.skill].split(" · ")[0]} - ${SEVERITY_LABEL[p.severity]}${p.affected_count ? ` - ${p.affected_count} pages` : ""}`, MUTED, 9);
     if (p.impact) body(p.impact);
     if (p.recommendation) body(`What to do: ${p.recommendation}`);
     doc.moveDown(0.5);

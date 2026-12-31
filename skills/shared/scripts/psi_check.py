@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Core Web Vitals via the PageSpeed Insights API v5 (field data from CrUX + Lighthouse lab data).
+"""Core Web Vitals and rendered accessibility checks via the PageSpeed Insights API v5 (field data from CrUX + Lighthouse lab data).
 
 Usage: python psi_check.py --urls https://example.com/ https://example.com/pricing [--strategy mobile] > cwv.json
 Set PSI_API_KEY in the environment for reliable quota (free key from Google Cloud).
@@ -28,9 +28,9 @@ LAB = ["largest-contentful-paint", "cumulative-layout-shift", "total-blocking-ti
 
 
 def run(url: str, strategy: str, key: str | None) -> dict:
-    q = {"url": url, "strategy": strategy, "category": "performance"}
+    q = [("url", url), ("strategy", strategy), ("category", "performance"), ("category", "accessibility")]
     if key:
-        q["key"] = key
+        q.append(("key", key))
     r = A.fetch_once(API + "?" + urllib.parse.urlencode(q), timeout=90)
     if r["status"] != 200:
         body = A.decode_body(r)[:300] if r["body"] else ""
@@ -45,6 +45,12 @@ def run(url: str, strategy: str, key: str | None) -> dict:
     audits = data.get("lighthouseResult", {}).get("audits", {})
     out["lab"] = {k: {"display": audits.get(k, {}).get("displayValue"), "score": audits.get(k, {}).get("score")} for k in LAB}
     out["lab"]["performance_score"] = data.get("lighthouseResult", {}).get("categories", {}).get("performance", {}).get("score")
+    acc = data.get("lighthouseResult", {}).get("categories", {}).get("accessibility") or {}
+    refs = [x["id"] for x in acc.get("auditRefs", []) if x.get("weight")]
+    out["accessibility"] = {"score": acc.get("score"), "failed": [
+        {"id": i, "title": audits[i].get("title"), "items": len((audits[i].get("details") or {}).get("items") or []),
+         "example": (((audits[i].get("details") or {}).get("items") or [{}])[0].get("node") or {}).get("snippet", "")[:200]}
+        for i in refs if audits.get(i, {}).get("score") == 0]}
     return out
 
 

@@ -1,13 +1,13 @@
 "use client";
 import { useActionState } from "react";
 import { startRunAction } from "../../actions";
-import { SKILL_INFO } from "@/lib/runs";
+import { SKILL_INFO, SKILLS } from "@/lib/runs";
 import { messageFor } from "@/lib/licensing/messages";
 import { Button, Notice } from "@/components/ui";
 
 const OPTIONS = [
-  { value: "all", title: "All three (recommended)", line: "SEO, AEO and GEO together. Counts as one audit." },
-  ...(["seo-audit", "aeo-audit", "geo-audit"] as const).map((k) => ({ value: k, title: `${SKILL_INFO[k].short} only`, line: SKILL_INFO[k].line })),
+  { value: "all", title: "All four (recommended)", line: "SEO, AEO, GEO and website quality together. Counts as one audit." },
+  ...SKILLS.map((k) => ({ value: k, title: `${SKILL_INFO[k].short} only`, line: SKILL_INFO[k].line })),
 ];
 
 export function ChooseAuditsForm({ siteId }: { siteId: string }) {

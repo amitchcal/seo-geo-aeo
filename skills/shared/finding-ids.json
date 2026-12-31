@@ -4,7 +4,8 @@
   "categories": {
     "seo-audit": {"crawl": 0.30, "onpage": 0.25, "technical": 0.25, "structured": 0.10, "content": 0.10},
     "aeo-audit": {"answers": 0.30, "answer_schema": 0.15, "format": 0.20, "entity": 0.20, "voice_local": 0.15},
-    "geo-audit": {"access": 0.30, "citability": 0.25, "entity": 0.20, "freshness": 0.10, "html": 0.15}
+    "geo-audit": {"access": 0.30, "citability": 0.25, "entity": 0.20, "freshness": 0.10, "html": 0.15},
+    "quality-audit": {"accessibility": 0.30, "security": 0.25, "usability": 0.25, "privacy": 0.10, "polish": 0.10}
   },
   "ids": [
     {"id": "SEO-CRAWL-ROBOTS", "skill": "seo-audit", "category": "crawl", "title": "robots.txt blocks or breaks search engine crawling", "default_severity": "critical", "method": "robots_check.googlebot_bingbot", "source": "robots_check.py (seo_bot=true), meta.robots.status"},
@@ -79,6 +80,27 @@
     {"id": "GEO-ENTITY-NAME", "skill": "geo-audit", "category": "entity", "title": "Brand name written inconsistently across the site", "default_severity": "low", "method": "geo_signals.brand_variants", "source": "geo_signals.entity.title_brand_suffixes_and_site_names, organization_schema_names"},
     {"id": "GEO-ENTITY-SAMEAS", "skill": "geo-audit", "category": "entity", "title": "No sameAs links to authoritative profiles", "default_severity": "medium", "method": "schema_check.sameAs", "source": "geo_signals.entity.sameAs / sameAs_authoritative"},
     {"id": "GEO-FRESH-DATES", "skill": "geo-audit", "category": "freshness", "title": "Pages show no published or updated date", "default_severity": "low", "method": "geo_signals.dates", "source": "geo_signals.summary.pages_without_any_date (articles, guides, pricing, stats pages)"},
-    {"id": "GEO-FRESH-STALE", "skill": "geo-audit", "category": "freshness", "title": "Key content not updated in over two years", "default_severity": "low", "method": "geo_signals.age_days", "source": "geo_signals.summary.pages_older_than_2y"}
+    {"id": "GEO-FRESH-STALE", "skill": "geo-audit", "category": "freshness", "title": "Key content not updated in over two years", "default_severity": "low", "method": "geo_signals.age_days", "source": "geo_signals.summary.pages_older_than_2y"},
+    {"id": "QLT-A11Y-LABELS", "skill": "quality-audit", "category": "accessibility", "title": "Form fields without a label", "default_severity": "medium", "method": "html.form_labels", "source": "quality_signals.pages[].unlabelled_fields"},
+    {"id": "QLT-A11Y-NAMES", "skill": "quality-audit", "category": "accessibility", "title": "Links or buttons without a readable name", "default_severity": "medium", "method": "html.accessible_names", "source": "quality_signals.pages[].nameless_controls"},
+    {"id": "QLT-A11Y-FRAMES", "skill": "quality-audit", "category": "accessibility", "title": "Embedded frames without a title", "default_severity": "low", "method": "html.iframe_title", "source": "quality_signals.pages[].frames_untitled"},
+    {"id": "QLT-A11Y-RENDERED", "skill": "quality-audit", "category": "accessibility", "title": "Contrast, tap targets and other checks on the rendered page", "default_severity": "medium", "method": "psi.lighthouse_accessibility", "source": "psi_check.py accessibility category (needs PSI_API_KEY)"},
+    {"id": "QLT-SEC-HEADERS", "skill": "quality-audit", "category": "security", "title": "Browser protection headers missing", "default_severity": "medium", "method": "http.security_headers", "source": "quality_signals.headers of the home page"},
+    {"id": "QLT-SEC-SECRETS", "skill": "quality-audit", "category": "security", "title": "Possible private keys visible in page code", "default_severity": "critical", "method": "html.secret_patterns", "source": "quality_signals.pages[].secrets (masked)"},
+    {"id": "QLT-SEC-FORMS", "skill": "quality-audit", "category": "security", "title": "Forms send data without encryption", "default_severity": "high", "method": "html.form_action", "source": "quality_signals.pages[].insecure_forms"},
+    {"id": "QLT-SEC-COOKIES", "skill": "quality-audit", "category": "security", "title": "Cookies set without Secure or SameSite", "default_severity": "low", "method": "http.set_cookie", "source": "quality_signals.cookies"},
+    {"id": "QLT-SEC-DISCLOSURE", "skill": "quality-audit", "category": "security", "title": "Server reveals its software version", "default_severity": "info", "method": "http.server_version", "source": "quality_signals.headers.server / x-powered-by"},
+    {"id": "QLT-UX-CTA", "skill": "quality-audit", "category": "usability", "title": "Key pages lack a clear next step", "default_severity": "medium", "method": "html.call_to_action+model.review", "source": "quality_signals.pages[].cta on key pages"},
+    {"id": "QLT-UX-CONTACT", "skill": "quality-audit", "category": "usability", "title": "No easy way to get in touch", "default_severity": "medium", "method": "html.contact_route", "source": "quality_signals.pages[].contact_route"},
+    {"id": "QLT-UX-LONG-FORMS", "skill": "quality-audit", "category": "usability", "title": "Long forms that ask for a lot", "default_severity": "low", "method": "html.form_length", "source": "quality_signals.pages[].long_forms"},
+    {"id": "QLT-UX-IMAGE-SIZE", "skill": "quality-audit", "category": "usability", "title": "Images without set dimensions, so the page can jump while loading", "default_severity": "low", "method": "html.img_dimensions", "source": "quality_signals.pages[].images_unsized"},
+    {"id": "QLT-UX-404", "skill": "quality-audit", "category": "usability", "title": "Missing pages do not return a proper 404", "default_severity": "medium", "method": "http.missing_page", "source": "quality_signals.not_found"},
+    {"id": "QLT-UX-TRUST", "skill": "quality-audit", "category": "usability", "title": "Key pages show no customer proof", "default_severity": "low", "method": "text.proof+model.review", "source": "quality_signals.pages[].proof on key pages"},
+    {"id": "QLT-PRIV-POLICY", "skill": "quality-audit", "category": "privacy", "title": "No privacy policy link found", "default_severity": "medium", "method": "html.privacy_link", "source": "quality_signals.pages[].privacy_link"},
+    {"id": "QLT-PRIV-CONSENT", "skill": "quality-audit", "category": "privacy", "title": "Tracking tools found without a consent tool", "default_severity": "medium", "method": "html.trackers_vs_consent", "source": "quality_signals.pages[].trackers / consent_tool"},
+    {"id": "QLT-PRIV-THIRD-PARTY", "skill": "quality-audit", "category": "privacy", "title": "Many outside services load on the page", "default_severity": "low", "method": "html.third_party_hosts", "source": "quality_signals.pages[].third_party_hosts"},
+    {"id": "QLT-POLISH-PLACEHOLDER", "skill": "quality-audit", "category": "polish", "title": "Placeholder text left on live pages", "default_severity": "high", "method": "text.placeholder", "source": "quality_signals.pages[].placeholder"},
+    {"id": "QLT-POLISH-COPYRIGHT", "skill": "quality-audit", "category": "polish", "title": "Footer copyright year is out of date", "default_severity": "low", "method": "text.copyright_year", "source": "quality_signals.pages[].copyright_year"},
+    {"id": "QLT-POLISH-FAVICON", "skill": "quality-audit", "category": "polish", "title": "No browser tab icon declared", "default_severity": "low", "method": "html.favicon", "source": "quality_signals.pages[].favicon"}
   ]
 }

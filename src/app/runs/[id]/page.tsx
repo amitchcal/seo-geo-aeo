@@ -104,12 +104,15 @@ export default async function RunPage({ params, searchParams }: {
         {changes && <WhatChanged details={changes.details} previousLabel={changes.label} previousDate={changes.date} />}
         <TopPriorities items={topPriorities(reports)} />
         <Downloads runId={run.id} reports={reports} exportsAllowed={ent.exports && ent.mode !== "none"} />
-        <FindingsByAudit reports={reports} active={audit ?? reports[0].audit.skill} baseHref={`/runs/${run.id}`} />
+        <FindingsByAudit reports={reports} active={audit ?? reports[0].audit.skill} baseHref={`/runs/${run.id}`} siteUrl={site?.url ?? label} />
         <section className="mt-12 flex flex-wrap items-center justify-between gap-4 border-t border-rule pt-6">
           <p className="text-sm text-ink-muted">
             Read {run.pages_crawled} page{run.pages_crawled === 1 ? "" : "s"}. Made changes? Run the audit again to see what’s fixed.
           </p>
-          <LinkButton href={`/sites/${run.site_id}/audit`} variant="quiet">Re-run audit</LinkButton>
+          <span className="flex flex-wrap gap-3">
+            <LinkButton href={`/sites/${run.site_id}/research`} variant="quiet">Market research</LinkButton>
+            <LinkButton href={`/sites/${run.site_id}/audit`} variant="quiet">Re-run audit</LinkButton>
+          </span>
         </section>
       </main>
     </>

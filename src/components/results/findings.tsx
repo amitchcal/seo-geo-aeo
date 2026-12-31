@@ -1,8 +1,10 @@
 import Link from "next/link";
 import { SKILL_INFO } from "@/lib/runs";
+import { fixPrompt } from "@/lib/fix-prompt";
+import { CopyButton } from "./copy-button";
 import { categoryLabel, groupFindings, NOT_ASSESSED_LABEL, SEVERITY_LABEL, type Finding, type Report } from "@/lib/results";
 
-function FindingItem({ f }: { f: Finding }) {
+function FindingItem({ f, siteUrl }: { f: Finding; siteUrl: string }) {
   const open = f.status === "fail" || f.status === "warn";
   return (
     <details className="group border-t border-rule first:border-t-0">
@@ -32,13 +34,14 @@ function FindingItem({ f }: { f: Finding }) {
             {f.affected_count > 10 && <p className="mt-1 text-ink-muted">and {f.affected_count - 10} more in the fix plan.</p>}
           </div>
         )}
+        {open && <CopyButton text={fixPrompt(f, siteUrl)} label="Copy fix instructions" />}
       </div>
     </details>
   );
 }
 
 /** All findings of one audit at a time; the audit is chosen with plain links (works without JavaScript). */
-export function FindingsByAudit({ reports, active, baseHref }: { reports: Report[]; active: string; baseHref: string }) {
+export function FindingsByAudit({ reports, active, baseHref, siteUrl }: { reports: Report[]; active: string; baseHref: string; siteUrl: string }) {
   const current = reports.find((r) => r.audit.skill === active) ?? reports[0];
   const groups = groupFindings(current);
   return (
@@ -65,7 +68,7 @@ export function FindingsByAudit({ reports, active, baseHref }: { reports: Report
               {g.open.length} to fix · {g.passed.length} passed{g.notAssessed.length ? ` · ${g.notAssessed.length} not checked` : ""}
             </p>
             <div className="mt-2 overflow-hidden rounded-lg border border-rule bg-surface">
-              {[...g.open, ...g.notAssessed, ...g.passed].map((f) => <FindingItem key={f.id} f={f} />)}
+              {[...g.open, ...g.notAssessed, ...g.passed].map((f) => <FindingItem key={f.id} f={f} siteUrl={siteUrl} />)}
             </div>
           </div>
         ))}

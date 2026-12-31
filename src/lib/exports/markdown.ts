@@ -4,7 +4,7 @@ import { categoryLabel, NOT_ASSESSED_LABEL, SEVERITY_LABEL, SKILL_ORDER, type Fi
 // shared/report-template.md and shared/fix-plan-template.md. Text comes only from the
 // stored report (no model call), so a download is instant and always matches the screen.
 
-const LABEL: Record<SkillName, string> = { "seo-audit": "SEO", "aeo-audit": "AEO", "geo-audit": "GEO" };
+const LABEL: Record<SkillName, string> = { "seo-audit": "SEO", "aeo-audit": "AEO", "geo-audit": "GEO", "quality-audit": "Website quality" };
 const SEV_ORDER = ["critical", "high", "medium", "low", "info", "none"];
 export const DISCLAIMER =
   "These findings improve eligibility and signals for search engines, answer engines and AI assistants. No audit can guarantee rankings, rich results, answer selection or AI citations; those depend on factors outside the site owner's control.";
@@ -125,7 +125,7 @@ function tasksFor(reports: Report[], combined: boolean): Task[] {
   for (const r of reports) {
     for (const f of r.findings.filter(isOpen)) {
       const base = f.fix?.task_id ?? `T-${f.id}`;
-      const id = combined ? `${LABEL[r.audit.skill]}-${base}` : base;
+      const id = combined ? `${r.audit.skill.split("-")[0].toUpperCase()}-${base}` : base;
       const t = tasks.get(id) ?? { id, findings: [] };
       t.findings.push({ ...f, skill: r.audit.skill });
       tasks.set(id, t);
@@ -148,7 +148,7 @@ export function fixPlanMarkdown(reports: Report[], ctx: ExportContext): string {
 
   const out: string[] = [];
   out.push(`# FIXPLAN: ${combined ? "Combined" : LABEL[first.audit.skill]} · ${cell(domainOf(first, ctx))} · ${first.audit.run_id}`, "");
-  out.push(`Generated ${date} from the ${combined ? "SEO, AEO and GEO" : LABEL[first.audit.skill]} audit results for ${cell(ctx.siteUrl)}.`, "");
+  out.push(`Generated ${date} from the ${combined ? sorted.map((r) => LABEL[r.audit.skill]).join(", ") : LABEL[first.audit.skill]} audit results for ${cell(ctx.siteUrl)}.`, "");
   out.push("> **How to use this file.** Open your website's code in Claude Code, Codex or Cursor and ask:");
   out.push("> \"Follow FIXPLAN.md: do the tasks in order on a new branch, one commit per task.\"");
   out.push("> Review the changes before you merge them. Then run the audit again in the app to confirm what is fixed.", "");
