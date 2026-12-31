@@ -27,7 +27,8 @@
             "domain": { "type": "string" },
             "repo": { "type": ["string", "null"], "description": "Local path or git URL; null when not supplied" },
             "repo_commit": { "type": ["string", "null"] },
-            "keywords": { "type": "array", "items": { "type": "string" } }
+            "keywords": { "type": "array", "items": { "type": "string" } },
+            "questions": { "type": "array", "items": { "type": "string" }, "description": "Buyer questions the site was checked against; reuse them in the next run" }
           }
         },
         "crawl": {
@@ -55,7 +56,20 @@
       "required": ["overall", "method", "categories"],
       "properties": {
         "overall": { "type": ["number", "null"], "minimum": 0, "maximum": 100, "description": "null when no category could be assessed" },
-        "method": { "const": "scoring.md v1.0" },
+        "method": { "enum": ["scoring.md v1.0", "scoring.md v1.1"] },
+        "coverage": {
+          "type": "object",
+          "description": "How much of the audit actually ran (v1.1). partial: a required check is missing, or under 60% of the applicable checks ran.",
+          "additionalProperties": false,
+          "required": ["checks_run", "checks_applicable", "partial", "missing_required", "not_run"],
+          "properties": {
+            "checks_run": { "type": "integer", "minimum": 0 },
+            "checks_applicable": { "type": "integer", "minimum": 0 },
+            "partial": { "type": "boolean" },
+            "missing_required": { "type": "array", "items": { "type": "string" } },
+            "not_run": { "type": "array", "items": { "type": "string" } }
+          }
+        },
         "categories": {
           "type": "array",
           "minItems": 1,

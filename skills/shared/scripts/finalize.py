@@ -34,6 +34,17 @@ def scope_factor(affected: int, pages: int) -> float:
     return 1.0 if share >= 0.25 else 0.7 if share >= 0.05 else 0.4
 
 
+def coverage(result: dict, registry: dict) -> dict:
+    """How much of the audit ran. Checks that do not apply to this site are not counted as skipped."""
+    fs = result["findings"]
+    na = [f for f in fs if f["status"] == "not_assessed"]
+    not_run = [f["id"] for f in na if (f.get("not_assessed_reason") or {}).get("code") != "not_applicable"]
+    run, applicable = len(fs) - len(na), len(fs) - len(na) + len(not_run)
+    missing = [i for i in registry.get("required_checks", {}).get(result["audit"]["skill"], []) if i in not_run]
+    return {"checks_run": run, "checks_applicable": applicable, "partial": bool(missing) or run < 0.6 * applicable,
+            "missing_required": missing, "not_run": not_run}
+
+
 def compute(result: dict, registry: dict) -> tuple[dict, dict]:
     skill = result["audit"]["skill"]
     weights = registry["categories"][skill]
@@ -53,24 +64,32 @@ def compute(result: dict, registry: dict) -> tuple[dict, dict]:
         counts[f["severity"]] += 1
         c["ded"] += BASE[f["severity"]] * scope_factor(f["affected_count"], pages) * CONF[f["confidence"]] * \
             (1.0 if f["status"] == "fail" else 0.6)
+    # buyer_questions is scored by the share of questions answered, not by a deduction
+    shares = {}
+    for cat, fid in registry.get("share_scored", {}).items():
+        f = next((x for x in result["findings"] if x["id"] == fid and x["status"] != "not_assessed"), None)
+        v = f["evidence"][0].get("value") if f and f["evidence"] else None
+        if isinstance(v, (int, float)):
+            shares[cat] = round(100 * v, 1)
     out_cats, num, den = [], 0.0, 0.0
     for name, w in weights.items():
         c = cats[name]
-        score = None if c["assessed"] == 0 else round(max(0.0, 100 - c["ded"]), 1)
+        score = None if c["assessed"] == 0 else shares.get(name, round(max(0.0, 100 - c["ded"]), 1))
         out_cats.append({"category": name, "weight": w, "score": score, "assessed_checks": c["assessed"],
                          "not_assessed_checks": c["na"]})
         if score is not None:
             num += w * score
             den += w
     overall = round(num / den, 1) if den else None
-    return {"overall": overall, "method": "scoring.md v1.0", "categories": out_cats}, counts
+    return {"overall": overall, "method": "scoring.md v1.1", "coverage": coverage(result, registry), "categories": out_cats}, counts
 
 
 def compare(cur: dict, prev: dict) -> dict:
     p = {f["id"]: f for f in prev["findings"]}
     out = {"previous_run_id": prev["audit"]["run_id"], "previous_score": prev["score"]["overall"],
            "score_change": None, "fixed": [], "still_open": [], "regressed": [], "new": [], "not_comparable": []}
-    if cur["score"]["overall"] is not None and prev["score"]["overall"] is not None:
+    # a change of scoring method is not a change of the site, so no points are claimed across it
+    if cur["score"]["method"] == prev["score"]["method"] and cur["score"]["overall"] is not None and prev["score"]["overall"] is not None:
         out["score_change"] = round(cur["score"]["overall"] - prev["score"]["overall"], 1)
     for f in cur["findings"]:
         o = p.get(f["id"])

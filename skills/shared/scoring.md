@@ -1,4 +1,4 @@
-# Scoring rules (v1.0)
+# Scoring rules (v1.1)
 
 Used by `scripts/finalize.py`, which computes every number below. The model never types a score by hand.
 
@@ -49,6 +49,18 @@ status_factor: fail 1.0, warn 0.6
 - A category where every check is `not_assessed` gets `score: null` and is left out of the overall score.
 - Overall = weighted mean of assessed categories, weights from `finding-ids.json → categories`, re-normalised over the categories that were assessed.
 - If fewer than 60% of a skill's checks were assessed, the headline must say "partial audit" and give the assessed share.
+
+### Buyer questions (v1.1)
+
+The AEO category `buyer_questions` (40% of the AEO score) is not a deduction. Its score is the share of buyer questions the site answers: `100 × (answered + 0.5 × partly) / questions`. In v1.0 this check was one low-weight item, so a site could score near 100 while answering none of its buyers' questions. AEO scores from v1.0 and v1.1 are therefore not comparable, and `finalize.py` leaves `score_change` empty when the method differs. The fixed / still open lists still work.
+
+### Partial audits (v1.1)
+
+`score.coverage` says how much of the audit ran. The audit is **partial** when a check listed in `finding-ids.json → required_checks` did not run, or when under 60% of the applicable checks ran. Checks that are `not_applicable` are not counted as skipped. A partial score is always shown with the word "Partial" and the number of checks that did not run, never as a plain result. Apart from `buyer_questions`, the formula is the same as v1.0.
+
+### Readiness is not visibility (v1.1)
+
+These scores measure **readiness**: what the site's own pages offer to search engines and assistants. They never show whether an assistant names or cites the business. That is **visibility**, it is measured separately by asking assistants, and the two are never averaged. A high readiness score with no visibility test must not be described as good AEO or GEO results.
 
 ## 5. Comparing runs
 

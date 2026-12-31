@@ -90,8 +90,8 @@ Its pages (address, title, main heading, words):\n${JSON.stringify(own.pages.map
 
 Rival pages:\n${JSON.stringify(rivals.map((r) => ({ site: r.domain, note: r.error, pages: r.pages.map((p) => [p.url, p.title, p.h1, p.words]) })))}
 
-What an AI assistant answered to customer questions, and whether it named or cited this business:
-${JSON.stringify(prompts.map((p) => ({ question: p.question, answer: p.answer, named: p.brandMentioned, cited: p.siteCited, sources: p.sources.map((s) => s.url) })))}
+What an AI assistant answered to customer questions, and in how many of its answers it named or cited this business (one sample answer is shown):
+${JSON.stringify(prompts.map((p) => ({ question: p.question, answer: p.answer, answered: p.runs?.answered, named: p.runs?.named, cited: p.runs?.cited, sources: p.sources.map((s) => s.url) })))}
 
 Return:
 - summary: two or three plain sentences: how visible the business is in these answers, and the biggest opportunity.

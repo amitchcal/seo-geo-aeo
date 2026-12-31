@@ -1,5 +1,5 @@
 import PDFDocument from "pdfkit";
-import { categoryLabel, overallScore, scoreBand, SEVERITY_LABEL, SKILL_ORDER, topPriorities, type Finding, type Report } from "@/lib/results";
+import { categoryLabel, coverageNote, isPartial, overallScore, scoreBand, SEVERITY_LABEL, SKILL_ORDER, topPriorities, type Finding, type Report } from "@/lib/results";
 import { DISCLAIMER, type ExportContext } from "./markdown";
 
 // A printable PDF of a run's results, drawn directly from the stored reports.
@@ -42,12 +42,16 @@ export function runPdf(reports: Report[], ctx: ExportContext & { runLabel: strin
   const num = overall === null ? "-" : String(Math.round(overall));
   doc.font("Times-Bold").fontSize(40).fillColor(scoreBand(overall).tone === "poor" ? CRITICAL : ACCENT).text(num, 56, top, { lineBreak: false });
   const numWidth = doc.widthOfString(num);
-  doc.font("Helvetica").fontSize(12).fillColor(MUTED).text(`/ 100 overall - ${scoreBand(overall).label}`, 56 + numWidth + 8, top + 22, { lineBreak: false });
+  doc.font("Helvetica").fontSize(12).fillColor(MUTED).text(`/ 100 readiness - ${scoreBand(overall).label}${isPartial(sorted) ? " - Partial" : ""}`, 56 + numWidth + 8, top + 22, { lineBreak: false });
   doc.x = 56;
   doc.y = top + 56;
+  body("Readiness shows how well the pages are prepared. It does not show whether AI assistants name or cite the business.", MUTED);
+  doc.moveDown(0.5);
   for (const r of sorted) {
     doc.font("Helvetica-Bold").fontSize(11).fillColor(INK).text(t(`${NAME[r.audit.skill]}: ${r.score.overall === null ? "-" : Math.round(r.score.overall)} / 100`), { width });
     body(r.summary.headline, INK);
+    const note = coverageNote(r);
+    if (note) body(`${note}.`, MUTED, 9);
     doc.moveDown(0.4);
   }
 

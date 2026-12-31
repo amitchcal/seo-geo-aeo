@@ -63,6 +63,48 @@ const opts = (reviewer: Reviewer, extra: Partial<Parameters<typeof processRun>[2
 
 const usage = async (org: string) => (await pool.query("select runs_used, runs_reserved from usage_periods where org_id = $1", [org])).rows[0];
 
+describe("buyers' questions", () => {
+  const aeo = async (reviewer: Reviewer, w = newRun(["aeo-audit"])) => {
+    const run = await w;
+    const res = await processRun(rpc, run.runId, opts(reviewer));
+    expect(res, JSON.stringify(res)).toMatchObject({ status: "done" });
+    const { rows: [r] } = await pool.query("select report from audit_results where run_id = $1", [run.runId]);
+    return { ...run, report: r.report, finding: r.report.findings.find((x: { id: string }) => x.id === "AEO-ANSWER-COVERAGE") };
+  };
+  const usage = { input_tokens: 10, output_tokens: 10, cache_read_tokens: 0, cache_write_tokens: 0 };
+
+  it("checks each question against the site, and asks the same ones again next time", async () => {
+    let written = 0;
+    const reviewer: Reviewer = { ...mockReviewer(), writeQuestions: async () => { written++; return { usage, model: "claude-opus-5-6", questions: ["What does a website audit check?", "Who repairs payroll printers in Delhi?", "Is Public good?"] }; },
+      judgeAnswers: async (qs) => ({ usage, model: "claude-opus-5-6", statuses: qs.map((q) => (q.question.startsWith("What") ? "partly" as const : "answered" as const)) }) };
+    const first = await aeo(reviewer);
+    expect(first.report.audit.target.questions).toEqual(["What does a website audit check?", "Who repairs payroll printers in Delhi?"]); // names the site: dropped
+    // The reader overrules the wording match, but cannot call a question answered when no passage was found.
+    expect(first.finding).toMatchObject({ status: "fail", severity: "high" });
+    expect(first.finding.evidence[0].detail).toBe("0 of 2 buyer questions are answered on the site, 1 partly, 1 not at all");
+    expect(first.report.score.categories.find((c: { category: string }) => c.category === "buyer_questions")).toMatchObject({ weight: 0.4, score: 25 });
+    expect(first.report.score.coverage).toMatchObject({ missing_required: [] });
+    const r = await startRun(rpc, { orgId: first.org, userId: first.user, siteId: first.siteId, skills: ["aeo-audit"] });
+    if (!r.ok) throw new Error(r.reason);
+    const second = await aeo(reviewer, Promise.resolve({ ...first, runId: r.runId }));
+    expect(second.report.audit.target.questions).toEqual(first.report.audit.target.questions);
+    expect(written).toBe(1);
+  }, 120_000);
+
+  it("finishes as a partial audit when no questions could be written", async () => {
+    const { report, finding } = await aeo({ ...mockReviewer(), writeQuestions: async () => { throw new Error("offline"); } });
+    expect(finding.status).toBe("not_assessed");
+    expect(report.score.coverage).toMatchObject({ partial: true, missing_required: ["AEO-ANSWER-COVERAGE"] });
+  }, 60_000);
+});
+
+it("says so when answers were only matched by wording", async () => {
+  const { runId } = await newRun(["aeo-audit"]);
+  await processRun(rpc, runId, opts({ ...mockReviewer(), writeQuestions: async () => ({ usage: { input_tokens: 1, output_tokens: 1, cache_read_tokens: 0, cache_write_tokens: 0 }, model: "claude-opus-5-6", questions: ["What does a website audit check?"] }) }));
+  const { rows: [r] } = await pool.query("select report from audit_results where run_id = $1", [runId]);
+  expect(r.report.findings.find((x: { id: string }) => x.id === "AEO-ANSWER-COVERAGE").evidence[0].detail).toContain("matched by wording only");
+}, 60_000);
+
 describe("running an audit", () => {
   it("crawls, reviews, scores and saves all three audits, then uses one credit", async () => {
     const { org, runId } = await newRun();

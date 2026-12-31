@@ -15,7 +15,7 @@ export function ResearchForm({ siteId, initial }: { siteId: string; initial: { b
       <Field label="What it sells" hint="A few plain words"><input name="offer" required maxLength={300} defaultValue={initial.offer} className={inputClass} /></Field>
       <Field label="Rival websites" hint="Up to 3, separated by commas. Optional."><input name="rivals" defaultValue={initial.rivals} className={inputClass} /></Field>
       <Button type="submit" disabled={pending}>{pending ? "Starting…" : "Run market research"}</Button>
-      <p className="text-sm text-ink-muted">Uses your Claude credit, estimated at up to US$1 a report. It takes a few minutes.</p>
+      <p className="text-sm text-ink-muted">Uses your Claude credit, estimated at US$1 to US$3 a report. It asks 15 buyer questions three times each, so it can take up to 20 minutes.</p>
     </form>
   );
 }

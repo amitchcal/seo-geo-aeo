@@ -1,5 +1,5 @@
 import type { Report } from "@/lib/results";
-import type { ResearchReport } from "@/lib/research";
+import { visibility, type ResearchReport } from "@/lib/research";
 
 // The app shown as a team: one member per job, with what each has actually done for this
 // site. A job that needs an account we aren't connected to says so; nothing is implied.
@@ -18,7 +18,7 @@ export function searchTeam(reports: Report[] | null, research: ResearchReport | 
   const issues = (n: number, what: string) => (n ? `${n} ${what} issue${n === 1 ? "" : "s"} open in the last audit.` : `No ${what} issues in the last audit.`);
   const speed = finding("SEO-TECH-CWV");
   const rivals = research?.rivals.filter((r) => r.pages.length).length ?? 0;
-  const named = research?.prompts.filter((p) => p.brandMentioned).length ?? 0;
+  const seen = research ? visibility(research) : null;
 
   return [
     { group: "Research", name: "Trend spotter", job: "Finds rising topics", state: "not_connected", note: "Google gives Trends access by application only." },
@@ -28,7 +28,7 @@ export function searchTeam(reports: Report[] | null, research: ResearchReport | 
       note: rivals ? `${count(research!.gaps.length, "topic")} rivals cover and you don't. Their search rankings need a paid database.` : "Add rival websites in market research." },
     { group: "Visibility", name: "Rank tracker", job: "Shows clicks and positions", state: "not_connected", note: "Needs Google Search Console." },
     { group: "Visibility", name: "AI watcher", job: "Checks if AI assistants name you", state: research ? "partly" : "ready", link: "research",
-      note: research ? `Named in ${named} of ${research.prompts.length} answers from ${research.assistant}. Copilot data needs Bing Webmaster Tools.` : "Run market research to check." },
+      note: research && seen ? `Named in ${seen.named} of ${seen.answers} answers from ${research.assistant}. Copilot data needs Bing Webmaster Tools.` : "Run market research to check." },
     { group: "Visibility", name: "Local rep", job: "Checks local business details", state: has("aeo-audit") ? "partly" : "ready", link: "audit",
       note: has("aeo-audit") ? `${issues(open("AEO-LOCAL"), "local detail")} The Maps listing itself needs Google Business Profile.` : "Runs with the next audit." },
     { group: "Website", name: "Speed tester", job: "Finds what slows you down", state: !speed ? "ready" : speed.status === "not_assessed" ? "not_connected" : "working", link: "audit",

@@ -23,6 +23,7 @@ import json
 import os
 import re
 import sys
+import urllib.parse
 from collections import deque
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -46,6 +47,20 @@ def detect_wall(r: dict, parsed: dict | None, html: str) -> str | None:
     if re.search(r"(cf-chl-|challenge-platform|captcha|Attention Required! \| Cloudflare|px-captcha)", html[:20000], re.I):
         return "bot_challenge"
     return None
+
+
+def preferred_host(start: str, r: dict | None) -> str:
+    """The host the home page itself points to, when that is only a www / bare-domain difference."""
+    host = urllib.parse.urlsplit(start).netloc.lower()
+    if not r or r["status"] != 200:
+        return host
+    if r["final_url"] and A.same_site(r["final_url"], start) and urllib.parse.urlsplit(r["final_url"]).netloc.lower() != host:
+        return urllib.parse.urlsplit(r["final_url"]).netloc.lower()
+    if "html" in A.header(r, "content-type").lower():
+        can = [c for c in A.parse_html(A.decode_body(r), r["final_url"])["canonical"] if c]
+        if len(set(can)) == 1 and A.same_site(can[0], start):
+            return urllib.parse.urlsplit(can[0]).netloc.lower()
+    return host
 
 
 def main():
@@ -92,6 +107,28 @@ def main():
     sm = A.collect_sitemaps(sm_starts, limiter)
     meta["sitemaps"] = {"declared_in_robots": parsed_robots["sitemaps"], "fetched": sm["sitemaps"],
                         "url_count": len(sm["urls"]), "not_fetched": sm["sitemaps_not_fetched"]}
+
+    # --- www and bare domain are one site: crawl under the name the home page itself uses
+    # (its redirect target, else its canonical), and count links that use the other name.
+    prefetched = None
+    if A.robots_allowed(parsed_robots, A.AUDIT_UA_TOKEN, start)["allowed"]:
+        limiter.wait()
+        prefetched = A.fetch(start)
+    preferred = preferred_host(start, prefetched)
+    other_links: dict[str, set] = {}
+
+    def one_host(u: str, source: str | None = None) -> str:
+        s = urllib.parse.urlsplit(u)
+        if s.netloc.lower() == preferred or not A.same_site(u, start):
+            return u
+        if source:
+            other_links.setdefault(u, set()).add(source)
+        return urllib.parse.urlunsplit(s._replace(netloc=preferred))
+
+    if one_host(start) != start:
+        start, prefetched = one_host(start), None
+        meta["start_url"] = start
+    sm["urls"] = {one_host(u, "sitemap"): v for u, v in sm["urls"].items()}
     A.dump_json(sm["urls"], os.path.join(args.out, "sitemap_urls.json"))
 
     # --- BFS crawl: link-discovered URLs first, sitemap URLs after (finds orphans)
@@ -117,8 +154,11 @@ def main():
         if not allow["allowed"]:
             meta["blocked_by_robots"].append({"url": url, "rule": allow["rule"], "group": allow["group"]})
             continue
-        limiter.wait()
-        r = A.fetch(url)
+        if prefetched and url == start:
+            r, prefetched = prefetched, None
+        else:
+            limiter.wait()
+            r = A.fetch(url)
         if r["status"] in (429, 503):
             meta["rate_limited"].append({"url": url, "status": r["status"], "retry_after": A.header(r, "retry-after")})
             consecutive_429 += 1
@@ -172,6 +212,7 @@ def main():
                     h = ln["href"]
                     if not h or not A.same_site(h, start) or SKIP_EXT.search(h.split("?")[0]):
                         continue
+                    h = one_host(h, url)
                     inlinks.setdefault(h, set()).add(url)
                     if h not in queued:
                         queued.add(h)
@@ -183,6 +224,15 @@ def main():
     meta["not_crawled_due_to_cap"] = len(queue) + len([u for u in sitemap_queue if u not in queued])
     if meta["not_crawled_due_to_cap"] and not meta["stopped_reason"]:
         meta["stopped_reason"] = f"page cap {args.max_pages} reached"
+    if other_links:
+        # Does the other name lead to the preferred one, or does it serve a second copy?
+        alt = urllib.parse.urlunsplit(urllib.parse.urlsplit(start)._replace(netloc=urllib.parse.urlsplit(next(iter(other_links))).netloc))
+        limiter.wait()
+        ar = A.fetch(alt)
+        meta["other_host"] = {"preferred": preferred, "other_home": alt, "status": ar["status"], "final_url": ar["final_url"],
+                              "redirects_to_preferred": urllib.parse.urlsplit(ar["final_url"] or "").netloc.lower() == preferred,
+                              "links": [{"url": u, "linked_from": sorted(v)[:5]} for u, v in sorted(other_links.items())[:50]],
+                              "link_count": len(other_links)}
     meta["finished_at"] = dt.datetime.now(dt.timezone.utc).isoformat()
     meta["pages_fetched"] = fetched
     A.dump_json(meta, os.path.join(args.out, "meta.json"))

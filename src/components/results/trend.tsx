@@ -47,7 +47,8 @@ export function ScoreTrend({ trend }: { trend: Record<SkillName, TrendPoint[]> }
   if (!shown.length) return null;
   return (
     <section className="mt-8 rounded-lg border border-rule bg-surface p-5">
-      <h2 className="text-sm font-medium text-ink-muted">Score trend</h2>
+      <h2 className="text-sm font-medium text-ink-muted">Readiness trend</h2>
+      <p className="mt-1 text-sm text-ink-muted">40% of the AEO score is now the share of buyers’ questions your site answers. Older AEO scores did not count this, so do not compare them.</p>
       <div className="mt-3 grid gap-6 sm:grid-cols-3">
         {shown.map((s) => <Spark key={s} skill={s} points={trend[s]} />)}
       </div>
