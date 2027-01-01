@@ -81,7 +81,7 @@ def compute(result: dict, registry: dict) -> tuple[dict, dict]:
             num += w * score
             den += w
     overall = round(num / den, 1) if den else None
-    return {"overall": overall, "method": "scoring.md v1.1", "coverage": coverage(result, registry), "categories": out_cats}, counts
+    return {"overall": overall, "method": "scoring.md v1.2", "coverage": coverage(result, registry), "categories": out_cats}, counts
 
 
 def compare(cur: dict, prev: dict) -> dict:

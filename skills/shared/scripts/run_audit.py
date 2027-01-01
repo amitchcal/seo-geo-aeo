@@ -17,6 +17,7 @@ Helper scripts per skill:
   aeo: aeo_signals, schema_check, question_coverage (needs --questions)
   geo: geo_signals, schema_check, robots_check, llms_txt_check, ua_access_check, render_check (optional)
   quality: quality_signals, psi_check (accessibility category, needs PSI_API_KEY)
+  seo, aeo and geo: integrity_signals (claims, markup, dates, links; up to 20 requests of its own)
   any: repo_scan when --repo is given
 A helper that fails is recorded in run.json with its error; the skill then marks the
 dependent checks "not assessed". Nothing here decides findings; the skill does.
@@ -130,6 +131,8 @@ def main():
         need("geo_signals.json", "geo_signals.py", ["--crawl", crawl])
         need("robots.json", "robots_check.py", ["--crawl", crawl])
         need("llms.json", "llms_txt_check.py", ["--url", url, "--delay", str(a.delay)])
+    if {"seo", "aeo", "geo"} & set(a.skills):
+        need("integrity.json", "integrity_signals.py", ["--crawl", crawl, "--delay", str(a.delay)] + (["--no-probe"] if a.skip_network_extras else []))
     if "quality" in a.skills:
         need("quality_signals.json", "quality_signals.py", ["--crawl", crawl, "--delay", str(a.delay)])
     # pick sample URLs for the network extras: home + up to 4 key pages by inlink count

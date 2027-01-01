@@ -5,7 +5,7 @@ description: Audits a live website for accessibility, security hygiene, privacy,
 
 # Website quality audit
 
-Version 1.0.0. Owns the `QLT-*` finding ids in `../shared/finding-ids.json`.
+Version 1.1.0. Owns the `QLT-*` finding ids in `../shared/finding-ids.json`.
 
 ## Scope
 

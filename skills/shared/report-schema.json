@@ -56,7 +56,7 @@
       "required": ["overall", "method", "categories"],
       "properties": {
         "overall": { "type": ["number", "null"], "minimum": 0, "maximum": 100, "description": "null when no category could be assessed" },
-        "method": { "enum": ["scoring.md v1.0", "scoring.md v1.1"] },
+        "method": { "enum": ["scoring.md v1.0", "scoring.md v1.1", "scoring.md v1.2"] },
         "coverage": {
           "type": "object",
           "description": "How much of the audit actually ran (v1.1). partial: a required check is missing, or under 60% of the applicable checks ran.",

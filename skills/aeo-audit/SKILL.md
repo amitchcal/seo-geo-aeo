@@ -5,7 +5,7 @@ description: Audits a live website (and optionally its repo) for answer-engine o
 
 # AEO audit
 
-Version 1.0.0. Owns the `AEO-*` finding ids in `../shared/finding-ids.json`.
+Version 1.1.0. Owns the `AEO-*` finding ids in `../shared/finding-ids.json`.
 
 ## Scope
 
@@ -37,7 +37,7 @@ Answer engines pick one answer from many candidates, and Google's choice of snip
 1. `python SHARED/scripts/run_audit.py --url <URL> --skills aeo --questions "..." "..." [--repo ...] [--keywords ...] [--run-id <reuse>]`
    **Pre-fill:** `python SHARED/scripts/draft_result.py --run-dir <run_dir> --skill aeo` writes a draft `result.json` (every check decided by fixed rules, with evidence) and `review.json` (the checks you must judge or confirm). Mechanical checks stay exactly as drafted unless the evidence is wrong; that keeps evidence methods identical between runs. Replace every `DRAFT` text: finalize.py rejects leftovers.
 
-2. Read `signals/aeo_signals.json`, `signals/schema.json`, `crawl/meta.json` and `run.json`. Open `crawl/parsed/<id>.json` (`blocks` lists headings and paragraphs in order) to read the actual answers.
+2. Read `signals/aeo_signals.json`, `signals/integrity.json`, `signals/schema.json`, `crawl/meta.json` and `run.json`. Open `crawl/parsed/<id>.json` (`blocks` lists headings and paragraphs in order) to read the actual answers.
 3. **Choose the pages to judge.** Informational pages are guides, blog posts, service explainers, FAQ, pricing and about pages. Exclude legal, login, cart and tag-archive pages. List the pages you judged in the evidence of AEO-ANSWER-QHEADINGS.
 4. Decide every `AEO-*` id with the check map below and `SHARED/scoring.md`. For model-judged checks, quote the text you judged (the first 300 characters are in `answer_start`) and set `confidence` honestly.
 5. Map fixes to files (from `repo.json` → `files_by_concern.jsonld` / `head_meta`, plus the content or template files). Content rewrites are **risky** (visible copy) and must say "owner to supply facts". Never invent answers, numbers or business details.
@@ -54,11 +54,15 @@ Same rules as every audit skill. Pages blocked by robots.txt, behind logins or b
 
 ## Check map
 
+`signals/integrity.json` finds candidates by wording and markup. **Read the page before keeping a fail or warn.** What is proven, what is only assumed, and which bot supports which claim: `../shared/evidence.md`.
+
 | Finding id | Evidence | Fail / warn rule (pass otherwise) |
 |---|---|---|
 | AEO-ANSWER-QHEADINGS | pages[].question_headings on informational pages | Under 30% of informational pages use any question-style heading → warn. None at all → fail. |
 | AEO-ANSWER-DIRECT | pages[].qa[] flags, answer_start | For each question heading, the first block should answer directly in about 40-60 words. Over 60 words, filler openings, or no text block → count it. 30% or more of answers affected → fail, any → warn. Judge directness from the quoted text, not the word count alone: a 70-word block that opens with a one-sentence answer is fine. |
+| AEO-ANSWER-STANDALONE *(added)* | pages[].qa[].answer_start | An answer that opens with "It", "They", "This is", "However" depends on its heading → warn. Assistants quote the sentence without the heading. Fix by naming the subject, not by making the answer longer. |
 | AEO-ANSWER-COVERAGE *(added)* | question_coverage.json: best passage per question | Without questions → `not_assessed` / `input_missing`. It starts as a wording match, so read the passages, set each question to `answered`, `partly` or `missing`, update `summary`, set `judged: true` and run draft_result.py again. A passage that shares the words but does not answer is `missing`. Under 50% answered → fail high. 50-79% → warn medium. 80-99% → warn low. All answered → pass. List the unanswered questions. |
+| AEO-ANSWER-DECISION *(added)* | integrity.json decision | On sites that sell something, a buyer needs five facts: price (or how it is worked out), how long it takes, how it works, who it suits and does not suit, how it compares. 3 or more missing → fail medium; 1 or 2 → warn. The match is by wording, so read the offer pages and correct the list. **Ask the owner for missing facts; never supply them.** No offer page → `not_applicable`. |
 | AEO-SCHEMA-FAQ | schema.json FAQPage items, visible_faq_without_schema, faq_schema_without_visible_questions | Markup whose questions aren't visible on the page, or with JSON errors → fail (it misrepresents the page). Visible FAQ without markup → warn info (optional; helps parsing, no Google rich result). Valid markup that matches the page → pass. No FAQ content → `not_applicable`. |
 | AEO-SCHEMA-QAPAGE | schema.json QAPage items | Only for pages where users ask and answer one question (forums, community Q&A). Errors → fail. Such pages without markup → warn. None → `not_applicable`. Never recommend QAPage for a business FAQ. |
 | AEO-SCHEMA-HOWTO | HowTo items, pages with step headings or ordered lists | Invalid HowTo → warn. Steps written as prose instead of an ordered list → warn low. Note that HowTo rich results are retired. |
