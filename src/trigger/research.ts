@@ -11,8 +11,9 @@ export const researchRun = task({
   maxDuration: 30 * 60,
   retry: { maxAttempts: 1 },
   run: async (payload: { researchId: string }) => {
-    const res = await processResearch(serviceRpc(), payload.researchId, { assistant: claudeAssistant() });
-    logger.info("research finished", { researchId: payload.researchId, ...res });
+    const assistant = claudeAssistant();
+    const res = await processResearch(serviceRpc(), payload.researchId, { assistant });
+    logger.info("research finished", { researchId: payload.researchId, ...res, usd: assistant.cost(), ...assistant.usage() });
     return res;
   },
 });

@@ -58,11 +58,17 @@ export interface ResearchReport extends ResearchFindings {
   byName?: { answered: number; found: number };
 }
 
-/** Counts behind the Visibility panel. Shares of answers, never ranks and never part of a score. */
+/** Links written in an answer: [title](https://...). */
+export const linksIn = (answer: string): { url: string; title: string }[] =>
+  [...answer.matchAll(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g)].map((m) => ({ title: m[1], url: m[2] }));
+
+/** Counts behind the Visibility panel. Shares of answers, never ranks and never part of a score.
+ *  "cited" and "byName" are null when no answer came with any source: that is unmeasured, not zero. */
 export function visibility(r: ResearchReport) {
   const runs = r.prompts.map((p) => p.runs ?? { answered: 1, named: p.brandMentioned ? 1 : 0, cited: p.siteCited ? 1 : 0 });
   const sum = (k: "answered" | "named" | "cited") => runs.reduce((n, x) => n + x[k], 0);
-  return { questions: runs.length, answers: sum("answered"), named: sum("named"), cited: sum("cited"), byName: r.byName ?? null };
+  const sourced = r.prompts.some((p) => p.sources.length > 0);
+  return { questions: runs.length, answers: sum("answered"), named: sum("named"), cited: sourced ? sum("cited") : null, byName: (sourced && r.byName) || null };
 }
 
 export const domainOf = (url: string): string => {

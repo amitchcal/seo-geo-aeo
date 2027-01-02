@@ -1,9 +1,11 @@
+import type Anthropic from "@anthropic-ai/sdk";
+import { claudeAssistant } from "@/worker/claude-assistant";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { days, newWorkspace, pool, rpc, setPlan } from "./helpers/db";
 import { startFixtureSite } from "./helpers/fixture-site";
 import { addSite } from "@/lib/sites";
 import { isBlockedAddress } from "@/lib/net/ssrf";
-import { citedDomains, mentionsBrand, parseResearchInputs, startResearch, visibility, withEarlierQuestions, type ResearchInputs, type ResearchReport } from "@/lib/research";
+import { citedDomains, linksIn, mentionsBrand, parseResearchInputs, startResearch, visibility, withEarlierQuestions, type ResearchInputs, type ResearchReport } from "@/lib/research";
 import { processResearch, ResearchError, type Assistant } from "@/worker/research";
 import { searchTeam } from "@/lib/team";
 
@@ -46,6 +48,30 @@ async function newResearch() {
 }
 const row = async (id: string) => (await pool.query("select * from research_reports where id = $1", [id])).rows[0];
 const deps = (a: Assistant) => ({ assistant: a, proxyOptions: proxyOptions(), delaySeconds: 0.5 });
+
+describe("sources behind an answer", () => {
+  const client = (reply: object, seen: object[]) => ({ beta: { messages: { stream: (p: object) => { seen.push(p); return { finalMessage: async () => reply }; } } } }) as unknown as Anthropic;
+  const usage = { input_tokens: 1000, output_tokens: 100, server_tool_use: { web_search_requests: 2 } };
+
+  it("keeps cited pages and links written in the answer, and searches directly so citations come back", async () => {
+    const seen: { tools?: { allowed_callers?: string[] }[] }[] = [];
+    const a = claudeAssistant({ model: "claude-opus-5-6", client: client({ stop_reason: "end_turn", usage, content: [
+      { type: "text", text: "Try [Us](https://www.public.test/a) ", citations: [{ type: "web_search_result_location", url: "https://list.example/a", title: "L" }] },
+      { type: "text", text: "or [L again](https://list.example/a).", citations: null },
+    ] }, seen) });
+    expect((await a.ask("Who?", "India")).sources).toEqual([{ url: "https://list.example/a", title: "L" }, { url: "https://www.public.test/a", title: "Us" }]);
+    expect(seen[0].tools![0].allowed_callers).toEqual(["direct"]);
+    expect(a.usage()).toMatchObject({ input_tokens: 1000, output_tokens: 100, searches: 2 });
+    expect(a.cost()).toBeCloseTo(0.026, 6);
+  });
+
+  it("reports sources as not measured, never as zero, when no answer came with any", () => {
+    const p = { question: "Q", answer: "A", brandMentioned: false, siteCited: false, sources: [], runs: { answered: 3, named: 0, cited: 0 } };
+    const r = { prompts: [p], byName: { answered: 3, found: 0 } } as unknown as ResearchReport;
+    expect(visibility(r)).toMatchObject({ answers: 3, named: 0, cited: null, byName: null });
+    expect(linksIn("none (https://x.example)")).toEqual([]);
+  });
+});
 
 describe("market research", () => {
   it("reads the sites, measures the answers in code and keeps only addresses it read", async () => {

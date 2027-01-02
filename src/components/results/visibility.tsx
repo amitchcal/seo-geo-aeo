@@ -25,7 +25,7 @@ export function VisibilityPanel({ report, date, siteId }: { report: ResearchRepo
       <ul className="divide-y divide-rule">
         <Row label="Found by name" value={v?.byName ? of(v.byName.found, v.byName.answered) : null} note="Your website was a source when asked about you by name" />
         <Row label="Named" value={v ? of(v.named, v.answers) : null} note="Answers to buyer questions that mention your business" />
-        <Row label="Used as a source" value={v ? of(v.cited, v.answers) : null} note="Answers to buyer questions that link to your website" />
+        <Row label="Used as a source" value={v && v.cited !== null ? of(v.cited, v.answers) : null} note="Answers to buyer questions that link to your website" />
         <Row label="Google search results" value={null} note="Needs Google Search Console" />
       </ul>
     </section>
