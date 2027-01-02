@@ -50,7 +50,7 @@ export async function runDueSchedules(
       continue;
     }
     await db.call("record_schedule_attempt", { p_site: s.site_id, p_run: r.runId, p_reason: null });
-    // enqueueRun closes the run and returns its credit when the queue is unreachable.
+    // If the queue is unreachable, the run waits and pickup-tick collects it.
     await deps.enqueue(db, r.runId);
     out.started.push({ siteId: s.site_id, runId: r.runId });
   }

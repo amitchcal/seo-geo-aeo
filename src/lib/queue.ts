@@ -1,60 +1,38 @@
-import { tasks } from "@trigger.dev/sdk";
+import { idempotencyKeys, tasks } from "@trigger.dev/sdk";
 import type { Rpc } from "@/lib/db/rpc";
-import type { auditRun } from "@/trigger/audit-run";
-import type { researchRun } from "@/trigger/research";
-import type { visitorReview } from "@/trigger/visitors";
+
+// Hands work to the background worker. If the website cannot reach the queue, the job keeps its
+// 'queued' row and the worker collects it within about two minutes (src/trigger/pickup.ts), so an
+// audit never depends on that link. AUDIT_QUEUE=inline runs jobs in this process (local only).
+
+/** Every kind of job: its table, its task in src/trigger, and the name of its id in the payload. */
+export const JOBS = {
+  audit: { table: "audit_runs", task: "audit-run", idField: "runId" },
+  research: { table: "research_reports", task: "research-run", idField: "researchId" },
+  visitors: { table: "visitor_reviews", task: "visitor-review", idField: "reviewId" },
+} as const;
+export type JobKind = keyof typeof JOBS;
 
 /**
- * Hands a started run to the background worker. If the queue cannot be reached the
- * run is closed as failed, which returns its audit credit, and false is returned.
- * AUDIT_QUEUE=inline runs the job inside this server process (local development only).
+ * Puts one job on the worker's queue. Safe to repeat: one key allows one job. The key is global
+ * because, inside a task, a plain string key is private to that task and would allow a second start.
  */
-export async function enqueueRun(db: Rpc, runId: string): Promise<boolean> {
-  try {
-    if (process.env.AUDIT_QUEUE === "inline") {
-      const { runInline } = await import("@/worker/inline");
-      void runInline(runId);
-      return true;
-    }
-    await tasks.trigger<typeof auditRun>("audit-run", { runId }, { idempotencyKey: `audit-run-${runId}` });
-    return true;
-  } catch (e) {
-    console.error("enqueue failed", runId, e instanceof Error ? e.message : e);
-    await db.call("finish_run", { p_run: runId, p_ok: false, p_error_code: "enqueue_failed" }).catch(() => {});
-    return false;
-  }
+export async function triggerJob(kind: JobKind, id: string): Promise<void> {
+  const { task, idField } = JOBS[kind];
+  await tasks.trigger(task, { [idField]: id }, { idempotencyKey: await idempotencyKeys.create(`${task}-${id}`, { scope: "global" }) });
 }
 
-/** Hands a research report to the worker; closes it as failed if the queue can't be reached. */
-export async function enqueueResearch(db: Rpc, researchId: string): Promise<boolean> {
-  try {
-    if (process.env.AUDIT_QUEUE === "inline") {
-      const { runResearchInline } = await import("@/worker/inline");
-      void runResearchInline(researchId);
-      return true;
-    }
-    await tasks.trigger<typeof researchRun>("research-run", { researchId }, { idempotencyKey: `research-run-${researchId}` });
+async function enqueue(kind: JobKind, id: string): Promise<boolean> {
+  if (process.env.AUDIT_QUEUE === "inline") {
+    const w = await import("@/worker/inline");
+    void { audit: w.runInline, research: w.runResearchInline, visitors: w.runVisitorReviewInline }[kind](id);
     return true;
-  } catch (e) {
-    console.error("research enqueue failed", researchId, e instanceof Error ? e.message : e);
-    await db.call("finish_research", { p_id: researchId, p_report: null, p_error_code: "enqueue_failed", p_cost: 0 }).catch(() => {});
-    return false;
   }
+  await triggerJob(kind, id).catch((e) => console.error(`${kind} job left for the worker to collect`, id, e instanceof Error ? e.message : e));
+  return true;
 }
 
-/** Hands a visitor review to the worker; closes it as failed if the queue can't be reached. */
-export async function enqueueVisitorReview(db: Rpc, reviewId: string): Promise<boolean> {
-  try {
-    if (process.env.AUDIT_QUEUE === "inline") {
-      const { runVisitorReviewInline } = await import("@/worker/inline");
-      void runVisitorReviewInline(reviewId);
-      return true;
-    }
-    await tasks.trigger<typeof visitorReview>("visitor-review", { reviewId }, { idempotencyKey: `visitor-review-${reviewId}` });
-    return true;
-  } catch (e) {
-    console.error("visitor review enqueue failed", reviewId, e instanceof Error ? e.message : e);
-    await db.call("finish_visitor_review", { p_id: reviewId, p_report: null, p_error_code: "enqueue_failed", p_cost: 0 }).catch(() => {});
-    return false;
-  }
-}
+/** These resolve to true once the job is started or waiting for the worker. */
+export const enqueueRun = (_db: Rpc, runId: string) => enqueue("audit", runId);
+export const enqueueResearch = (_db: Rpc, researchId: string) => enqueue("research", researchId);
+export const enqueueVisitorReview = (_db: Rpc, reviewId: string) => enqueue("visitors", reviewId);

@@ -98,6 +98,7 @@ What is built and tested here, and what needs accounts that only the owner can c
 | Supabase project (Mumbai) | Run `supabase/migrations/*.sql` in order. Everything lives in the `audit` schema, so the project can be shared with other apps. Add `audit` under Project Settings > Data API > Exposed schemas. Put the URL and keys in the host's environment variables | Sign-in, data |
 | Anthropic API key | `ANTHROPIC_API_KEY` in the Trigger.dev project's environment variables | Claude review step |
 | Trigger.dev project | `TRIGGER_PROJECT_REF`, `TRIGGER_SECRET_KEY`; deploy with `npx trigger.dev@latest deploy` | Background audits and the schedule tick |
+| Waiting jobs | none | If `TRIGGER_SECRET_KEY` is missing or wrong on the website, audits, research and visitor reviews still start: the worker's `pickup-tick` collects them every 2 minutes |
 | Resend account and verified sending domain | `RESEND_API_KEY`, `EMAIL_FROM` | Summary emails |
 | Legal text | Replace `[PLACEHOLDER: legal text to be supplied by counsel]` in `/privacy`, `/terms` and emails | Legal pages |
 
