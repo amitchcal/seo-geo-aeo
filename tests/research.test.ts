@@ -1,5 +1,6 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { claudeAssistant } from "@/worker/claude-assistant";
+import { costOfRequest } from "@/worker/pricing";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { days, newWorkspace, pool, rpc, setPlan } from "./helpers/db";
 import { startFixtureSite } from "./helpers/fixture-site";
@@ -54,15 +55,24 @@ describe("sources behind an answer", () => {
   const usage = { input_tokens: 1000, output_tokens: 100, server_tool_use: { web_search_requests: 2 } };
 
   it("keeps cited pages and links written in the answer, and searches directly so citations come back", async () => {
-    const seen: { tools?: { allowed_callers?: string[] }[] }[] = [];
-    const a = claudeAssistant({ model: "claude-opus-5-6", client: client({ stop_reason: "end_turn", usage, content: [
+    const seen: { model?: string; fallbacks?: string; tools?: { allowed_callers?: string[]; max_uses?: number }[] }[] = [];
+    const a = claudeAssistant({ client: client({ stop_reason: "end_turn", usage, content: [
       { type: "text", text: "Try [Us](https://www.public.test/a) ", citations: [{ type: "web_search_result_location", url: "https://list.example/a", title: "L" }] },
       { type: "text", text: "or [L again](https://list.example/a).", citations: null },
     ] }, seen) });
     expect((await a.ask("Who?", "India")).sources).toEqual([{ url: "https://list.example/a", title: "L" }, { url: "https://www.public.test/a", title: "Us" }]);
-    expect(seen[0].tools![0].allowed_callers).toEqual(["direct"]);
+    expect(seen[0]).toMatchObject({ model: "claude-haiku-5-5", tools: [{ allowed_callers: ["direct"], max_uses: 2 }] });
+    expect(seen[0].fallbacks).toBeUndefined(); // not offered for Haiku
+    expect(a.name).toBe("Claude Haiku 5.5 with web search");
     expect(a.usage()).toMatchObject({ input_tokens: 1000, output_tokens: 100, searches: 2 });
-    expect(a.cost()).toBeCloseTo(0.026, 6);
+    expect(a.cost()).toBeCloseTo(0.0202, 6) // two searches at US$0.01, then 1,100 cheap tokens;
+  });
+
+  it("charges the higher Haiku price only for prompts over 100,000 tokens", () => {
+    const u = { input_tokens: 100_000, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0 };
+    expect(costOfRequest("claude-haiku-5-5", u)).toBeCloseTo(0.01, 6);
+    expect(costOfRequest("claude-haiku-5-5", { ...u, input_tokens: 200_000 })).toBeCloseTo(0.1, 6);
+    expect(costOfRequest("claude-opus-5-6", u)).toBeCloseTo(0.4, 6);
   });
 
   it("reports sources as not measured, never as zero, when no answer came with any", () => {
@@ -101,6 +111,18 @@ describe("market research", () => {
     expect(res).toMatchObject({ status: "failed", code: "assistant_failed" });
     expect(await row(id)).toMatchObject({ status: "failed", error_code: "assistant_failed", usd_cost: "0.4200" });
     expect(await start()).toMatchObject({ ok: true });
+  }, 60_000);
+
+  it("stops asking at the spending limit, keeping every question with fewer repeats", async () => {
+    const { id } = await newResearch();
+    let asked = 0;
+    const a = assistant({ cost: () => asked, ask: async () => { asked++; return { answer: "None.", sources: [] }; } });
+    // Two buyer questions and the by-name one: one full round, plus at most the few already started.
+    expect(await processResearch(rpc, id, { ...deps(a), maxUsd: 3 })).toEqual({ status: "done" });
+    expect(asked).toBeLessThan(9);
+    const r = (await row(id)).report as ResearchReport;
+    expect(r.prompts).toHaveLength(2);
+    expect(r.prompts.every((p) => p.runs!.answered >= 1 && p.runs!.answered < 3)).toBe(true);
   }, 60_000);
 
   it("repeats earlier questions, leaves lost answers out of the count and fails when too many are lost", async () => {
