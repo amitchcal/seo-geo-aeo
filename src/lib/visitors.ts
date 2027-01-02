@@ -47,7 +47,7 @@ export const VISITOR_MESSAGES: Record<string, string> = {
   daily_limit: "Ten visitor reviews were made in the last day. Please try again tomorrow.",
   unknown_run: "We couldn't find finished results for this audit.",
   enqueue_failed: "The review couldn't be started. Please try again in a minute.",
-  no_screens: "We couldn't take screenshots of this website, so there was nothing to review.",
+  no_screens: "We couldn't take screenshots of this website, so there was nothing to review and no Claude credit was used. Its host may be blocking automated browsers.",
   assistant_failed: "The AI reviewer couldn't finish. Please try again.",
   timed_out: "The review took too long and was stopped.",
 };
