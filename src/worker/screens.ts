@@ -13,7 +13,13 @@ export const DEVICES = {
 } as const;
 export type Device = keyof typeof DEVICES;
 export interface Screen { position: number; device: Device; url: string; image: string; page_text: string }
-export interface ScreenDeps { proxyOptions?: EgressProxyOptions; executablePath?: string; settleMs?: number }
+export interface ScreenDeps { proxyOptions?: EgressProxyOptions; executablePath?: string; settleMs?: number; onSkip?: (url: string, device: Device, reason: string) => void }
+
+// The browser says who it is, with the same name the audit crawler uses, so a site's host can
+// recognise, allow or block it. We never disguise it or work around a block.
+const BOT = "SiteAuditBot/1.0 (+polite site audit; respects robots.txt)";
+const userAgent = (device: Device, version: string) =>
+  `Mozilla/5.0 (${device === "phone" ? "Linux; Android 10; K" : "X11; Linux x86_64"}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${version.split(".")[0]}.0.0.0 ${device === "phone" ? "Mobile " : ""}Safari/537.36 ${BOT}`;
 
 const MAX_PAGES = 3;
 const MAX_IMAGE = 1_400_000;
@@ -46,7 +52,7 @@ export async function takeScreens(pages: string[], deps: ScreenDeps = {}): Promi
   const out: Screen[] = [];
   try {
     for (const device of Object.keys(DEVICES) as Device[]) {
-      const context = await browser.newContext({ ...DEVICES[device], deviceScaleFactor: 1, acceptDownloads: false, serviceWorkers: "block", reducedMotion: "reduce" });
+      const context = await browser.newContext({ ...DEVICES[device], userAgent: userAgent(device, browser.version()), deviceScaleFactor: 1, acceptDownloads: false, serviceWorkers: "block", reducedMotion: "reduce" });
       context.setDefaultTimeout(15_000);
       for (const [i, url] of pages.entries()) {
         const page = await context.newPage();
@@ -57,14 +63,15 @@ export async function takeScreens(pages: string[], deps: ScreenDeps = {}): Promi
             if (!/Timeout/i.test(String(e)) || !(await page.evaluate(() => !!document.body?.innerText.trim()).catch(() => false))) throw e;
             return null;
           });
-          if (res && !res.ok()) continue;
+          if (res && !res.ok()) { deps.onSkip?.(url, device, `status ${res.status()}`); continue; }
           await page.waitForTimeout(deps.settleMs ?? 1500);
           const image = (await page.screenshot({ type: "jpeg", quality: 70, animations: "disabled" }));
           if (image.length > MAX_IMAGE) continue;
           const page_text = (await page.evaluate(() => document.body?.innerText ?? "")).replace(/\u0000/g, "").replace(/\s*\n\s*/g, "\n").slice(0, 6000);
           out.push({ position: i + 1, device, url, image: image.toString("base64"), page_text });
-        } catch {
+        } catch (e) {
           // One page that won't open must not lose the others.
+          deps.onSkip?.(url, device, (e instanceof Error ? e.message : String(e)).split("\n")[0].slice(0, 200));
         } finally {
           await page.close().catch(() => {});
         }

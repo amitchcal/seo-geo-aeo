@@ -16,10 +16,12 @@ import { processVisitorReview, VisitorError, type VisitorReader } from "@/worker
 const chromiumPath = [process.env.CHROMIUM_PATH, "/opt/pw-browsers/chromium", "/usr/bin/chromium"].find((p) => p && existsSync(p));
 
 let server: Server, port: number;
+const agents = new Set<string>();
 const direct: string[] = []; // requests that reached the server by its private address, bypassing the proxy
 beforeAll(async () => {
   server = createServer((req, res) => {
     if (!/\.test$/.test(req.headers.host ?? "")) { direct.push(req.url ?? ""); res.end("secret"); return; }
+    agents.add(req.headers["user-agent"] ?? "");
     if (req.url === "/broken") { res.writeHead(500).end("no"); return; }
     res.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><meta name=viewport content="width=device-width"><h1>Page ${req.url}</h1>
       <img src="http://127.0.0.1:${port}/img"><img src="http://localhost:${port}/img2"><iframe src="http://127.0.0.1:${port}/frame"></iframe>
@@ -133,7 +135,11 @@ describe.skipIf(!chromiumPath)("screenshots and visitor reviews with a real brow
 
   it("photographs each page on both devices, skips one that errors, and never reaches a private address", async () => {
     const w = await finishedRun();
-    expect(await saveScreens(rpc, w.runId, deps())).toBe(4); // home and /a; /broken answers 500
+    const skipped: string[] = [];
+    expect(await saveScreens(rpc, w.runId, { ...deps(), onSkip: (url, device, why) => skipped.push(`${url} ${device} ${why}`) })).toBe(4); // home and /a
+    expect(skipped).toEqual(["http://public.test/broken desktop status 500", "http://public.test/broken phone status 500"]);
+    expect(agents.size).toBe(2);
+    for (const a of agents) expect(a).toContain("SiteAuditBot/1.0"); // says who it is
     const { rows } = await pool.query("select position, device, url, image, page_text from run_screens where run_id = $1 order by position, device", [w.runId]);
     expect(rows.map((r) => [r.position, r.device, r.url])).toEqual([[1, "desktop", "http://public.test/"], [1, "phone", "http://public.test/"], [2, "desktop", "http://public.test/a"], [2, "phone", "http://public.test/a"]]);
     for (const r of rows) expect(r.image.subarray(0, 3).toString("hex")).toBe("ffd8ff"); // a JPEG

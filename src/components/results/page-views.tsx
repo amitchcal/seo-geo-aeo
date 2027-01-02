@@ -18,7 +18,7 @@ export function PageViews({ runId, screens, reviews, date }: { runId: string; sc
     <section className="mt-12">
       <h2 className="text-2xl font-semibold">What visitors see first</h2>
       {pages.length === 0 ? (
-        <p className="mt-1 max-w-2xl text-sm text-ink-muted">No screenshots for this audit yet. They appear a minute or two after an audit finishes, and are kept for the last three audits of a site.</p>
+        <p className="mt-1 max-w-2xl text-sm text-ink-muted">No screenshots for this audit yet. They appear a minute or two after an audit finishes, and are kept for the last three audits of a site. If they never appear, the website’s host is probably blocking automated browsers. We don’t work around such blocks.</p>
       ) : (
         <>
           <p className="mt-1 max-w-2xl text-sm text-ink-muted">The first screen of your home page and the pages with the most issues, taken {date}.</p>
