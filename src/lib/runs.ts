@@ -1,12 +1,13 @@
 import type { Rpc } from "@/lib/db/rpc";
 
-export const SKILLS = ["seo-audit", "aeo-audit", "geo-audit"] as const;
+export const SKILLS = ["seo-audit", "aeo-audit", "geo-audit", "quality-audit"] as const;
 export type Skill = (typeof SKILLS)[number];
 
 export const SKILL_INFO: Record<Skill, { short: string; name: string; line: string }> = {
   "seo-audit": { short: "SEO", name: "Search engine optimization", line: "How easily search engines like Google can find, read and rank your pages." },
   "aeo-audit": { short: "AEO", name: "Answer engine optimization", line: "How well your pages answer questions, so AI answers and ChatGPT can quote them." },
   "geo-audit": { short: "GEO", name: "Generative engine optimization", line: "How likely AI assistants are to trust, cite and recommend your business." },
+  "quality-audit": { short: "Quality", name: "Website quality", line: "Whether visitors can use, trust and safely act on your site." },
 };
 
 export type StartRunResult =

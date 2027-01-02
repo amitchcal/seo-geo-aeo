@@ -12,8 +12,8 @@ export function QuickAuditForm() {
         <span className="sr-only">Website address</span>
         <input name="url" required inputMode="url" autoComplete="url" autoFocus className={inputClass} placeholder="yourbusiness.com" />
       </label>
-      <Button type="submit" disabled={pending} className="w-full">{pending ? "Starting the audit…" : "Run SEO, AEO and GEO audit"}</Button>
-      <p className="text-sm text-ink-muted">Checks about 25 to 50 pages. It usually takes a few minutes, and the page updates by itself.</p>
+      <Button type="submit" disabled={pending} className="w-full">{pending ? "Starting the audit…" : "Run the full audit"}</Button>
+      <p className="text-sm text-ink-muted">Checks search, answer engines, AI assistants and website quality on about 25 to 50 pages. It usually takes a few minutes, and the page updates by itself.</p>
     </form>
   );
 }

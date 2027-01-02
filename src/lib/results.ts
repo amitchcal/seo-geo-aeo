@@ -1,7 +1,7 @@
 // Turns stored result.json reports into what the results screens show.
 // Pure functions: no database, no React, so they are easy to test.
 
-export type SkillName = "seo-audit" | "aeo-audit" | "geo-audit";
+export type SkillName = "seo-audit" | "aeo-audit" | "geo-audit" | "quality-audit";
 export type Severity = "critical" | "high" | "medium" | "low" | "info" | "none";
 export type Status = "fail" | "warn" | "pass" | "not_assessed";
 
@@ -31,7 +31,7 @@ export interface Report {
   };
 }
 
-export const SKILL_ORDER: SkillName[] = ["seo-audit", "aeo-audit", "geo-audit"];
+export const SKILL_ORDER: SkillName[] = ["seo-audit", "aeo-audit", "geo-audit", "quality-audit"];
 const SEVERITY_RANK: Severity[] = ["critical", "high", "medium", "low", "info", "none"];
 
 // Same weights as scoring.md section 3, so the priority order matches what lowers the score most.
@@ -103,6 +103,7 @@ const CATEGORY_LABELS: Record<string, string> = {
   answers: "Direct answers", answer_schema: "Answer markup", format: "Answer formatting",
   entity: "Business identity", voice_local: "Voice and local search",
   access: "AI assistant access", citability: "Easy to quote", freshness: "Freshness", html: "Readable without scripts",
+  accessibility: "Accessibility", security: "Security basics", usability: "Ease of use", privacy: "Privacy", polish: "Finishing touches",
 };
 
 /** Plain name for a category key from finding-ids.json. */
@@ -210,7 +211,7 @@ export interface TrendPoint { runLabel: string; date: string; score: number }
 
 /** Scores of finished runs per audit, oldest first, for the trend charts. */
 export function scoreTrend(runs: { run_label: string; created_at: string; status: string; scores: Partial<Record<SkillName, number | null>> }[]): Record<SkillName, TrendPoint[]> {
-  const out: Record<SkillName, TrendPoint[]> = { "seo-audit": [], "aeo-audit": [], "geo-audit": [] };
+  const out: Record<SkillName, TrendPoint[]> = { "seo-audit": [], "aeo-audit": [], "geo-audit": [], "quality-audit": [] };
   const done = runs.filter((r) => r.status === "done").sort((a, b) => a.created_at.localeCompare(b.created_at));
   for (const r of done) {
     for (const s of SKILL_ORDER) {

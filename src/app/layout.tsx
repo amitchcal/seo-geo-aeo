@@ -10,7 +10,7 @@ const fonts = {
 
 export const metadata: Metadata = {
   title: { default: APP_NAME, template: `%s · ${APP_NAME}` },
-  description: "Clear SEO, AEO and GEO audits with fix plans you can hand to Claude Code or Codex.",
+  description: "Clear search, AI and website quality audits with fix plans you can hand to Claude Code or Codex.",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

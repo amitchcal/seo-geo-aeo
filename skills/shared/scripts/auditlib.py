@@ -1,4 +1,4 @@
-"""Shared helpers for the seo-audit, aeo-audit and geo-audit skills.
+"""Shared helpers for the seo-audit, aeo-audit, geo-audit and quality-audit skills.
 
 Standard library only, so the scripts run on any machine with Python 3.9+.
 Every function returns plain data; judgement is left to the skill (the model).

@@ -16,6 +16,7 @@ Helper scripts per skill:
   seo: seo_signals, schema_check, robots_check, psi_check (needs PSI_API_KEY for reliable quota), render_check (optional)
   aeo: aeo_signals, schema_check
   geo: geo_signals, schema_check, robots_check, llms_txt_check, ua_access_check, render_check (optional)
+  quality: quality_signals, psi_check (accessibility category, needs PSI_API_KEY)
   any: repo_scan when --repo is given
 A helper that fails is recorded in run.json with its error; the skill then marks the
 dependent checks "not assessed". Nothing here decides findings; the skill does.
@@ -70,7 +71,7 @@ def previous_result(site_dir: str, run_id: str, skill: str) -> str | None:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--url", required=True)
-    ap.add_argument("--skills", nargs="+", choices=["seo", "aeo", "geo"], required=True)
+    ap.add_argument("--skills", nargs="+", choices=["seo", "aeo", "geo", "quality"], required=True)
     ap.add_argument("--repo")
     ap.add_argument("--keywords", nargs="*", default=[])
     ap.add_argument("--max-pages", type=int, default=200)
@@ -125,6 +126,8 @@ def main():
         need("geo_signals.json", "geo_signals.py", ["--crawl", crawl])
         need("robots.json", "robots_check.py", ["--crawl", crawl])
         need("llms.json", "llms_txt_check.py", ["--url", url, "--delay", str(a.delay)])
+    if "quality" in a.skills:
+        need("quality_signals.json", "quality_signals.py", ["--crawl", crawl, "--delay", str(a.delay)])
     # pick sample URLs for the network extras: home + up to 4 key pages by inlink count
     pages = [json.loads(x) for x in open(os.path.join(crawl, "pages.jsonl"), encoding="utf-8") if x.strip()]
     ok = [p for p in pages if p["status"] == 200 and "html" in (p.get("content_type") or "") and not p.get("wall") and not p["redirect_chain"]]
@@ -133,7 +136,7 @@ def main():
     sample = [p["url"] for p in ok[:5]]
     meta["sample_urls"] = sample
     if not a.skip_network_extras and sample:
-        if "seo" in a.skills:
+        if {"seo", "quality"} & set(a.skills):
             need("cwv.json", "psi_check.py", ["--urls", *sample[:3]], timeout=900)
         if "geo" in a.skills:
             need("ua_access.json", "ua_access_check.py", ["--urls", *sample[:2], "--delay", str(max(2.0, a.delay))])
@@ -142,7 +145,7 @@ def main():
             need("render.json", "render_check.py", ["--crawl", crawl, "--urls", *low, "--delay", str(a.delay)])
     meta["finished_at"] = dt.datetime.now(dt.timezone.utc).isoformat()
     json.dump(meta, open(meta_path, "w", encoding="utf-8"), indent=2)
-    names = {"seo": "seo-audit", "aeo": "aeo-audit", "geo": "geo-audit"}
+    names = {"seo": "seo-audit", "aeo": "aeo-audit", "geo": "geo-audit", "quality": "quality-audit"}
     out = {"run_dir": rd, "run_id": run_id, "crawl_dir": crawl, "signals_dir": sig,
            "crawl_summary": json.load(open(os.path.join(crawl, "meta.json"), encoding="utf-8")).get("stopped_reason"),
            "helpers_failed": {k: v.get("stderr") or v.get("error") for k, v in log.items() if not v.get("ok")},

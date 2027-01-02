@@ -3,7 +3,7 @@ import { fixPlanMarkdown, reportMarkdown, type ExportContext } from "./markdown"
 
 export type DownloadKind = "fixplan" | "report" | "pdf";
 export const DOWNLOAD_KINDS: DownloadKind[] = ["fixplan", "report", "pdf"];
-const SCOPES = ["seo-audit", "aeo-audit", "geo-audit", "all"] as const;
+const SCOPES = ["seo-audit", "aeo-audit", "geo-audit", "quality-audit", "all"] as const;
 export type Scope = (typeof SCOPES)[number];
 
 /** Report exports (Markdown, PDF) follow the plan's exports flag; fix plans are part of every plan. */

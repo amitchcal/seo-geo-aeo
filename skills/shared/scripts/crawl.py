@@ -28,6 +28,8 @@ from collections import deque
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import auditlib as A  # noqa: E402
 
+SECURITY_HEADERS = ("content-security-policy", "x-frame-options", "x-content-type-options", "referrer-policy",
+                    "permissions-policy", "server", "x-powered-by")
 LOGIN_HINT = re.compile(r"/(login|log-in|signin|sign-in|account/login|auth|sso)(/|\?|$)", re.I)
 SKIP_EXT = re.compile(r"\.(pdf|jpe?g|png|gif|webp|svg|avif|ico|css|js|mjs|zip|gz|mp4|mp3|webm|woff2?|ttf|xml|json|txt)$", re.I)
 
@@ -138,6 +140,7 @@ def main():
                "x_robots_tag": A.header(r, "x-robots-tag"), "link_header": A.header(r, "link"),
                "last_modified": A.header(r, "last-modified"), "cache_control": A.header(r, "cache-control"),
                "hsts": A.header(r, "strict-transport-security"), "in_sitemap": url in sm["urls"] or r["final_url"] in sm["urls"],
+               "security_headers": {h: A.header(r, h)[:600] for h in SECURITY_HEADERS if A.header(r, h)},
                "source": "link" if url not in sm["urls"] else "sitemap_or_link"}
 
         if "html" in ctype and r["body"]:

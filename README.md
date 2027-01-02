@@ -1,6 +1,6 @@
 # SiteAudit (working name)
 
-Web app that runs the SEO, AEO and GEO audit skills for customers, shows results,
+Web app that runs the SEO, AEO, GEO and website quality audit skills for customers, shows results,
 and hands out fix plans. Build plan: https://claude.ai/artifact/XEurP3mSKZEtyCrmFD9218
 
 Stack: Next.js 15 (App Router, TypeScript), Supabase (Postgres, Auth, Storage),
@@ -22,6 +22,7 @@ integration API, or a customer applies a license key.
 | 6. Re-audit comparison | Done: "Since your last audit" view (fixed, still open, new per audit, score change), score trend charts on the site page |
 | 7. Scheduling and email | Done: weekly or monthly schedules per site (cadence set by the plan), 15-minute tick that runs each slot at most once, summary and failure emails through Resend, sent once per run |
 | 8. Polish and agency dashboard | Done: sites overview as agency dashboard (needs-attention first, score change, open critical issues, schedule, search), empty, error, not-found and loading states, T-04 end-to-end test (`tests/walkthrough.test.ts`) |
+| 9. Website quality and market research | Done: fourth audit (`quality-audit`: accessibility, security basics, privacy, ease of use, finishing touches), market research per site, "Your search team" view, copy-ready fix instructions. Needs migration `0006` before this version is deployed |
 
 ## Set up
 
@@ -50,6 +51,13 @@ integration API, or a customer applies a license key.
 
 Skills are vendored in `./skills` by `scripts/sync-skills.sh` (versions in `skills/VERSIONS`, stored per run).
 5. License keys: `DATABASE_URL=… LICENSE_KEY_PEPPER=… npx tsx scripts/mint-license-key.ts growth 365 5 "launch offer"`.
+
+## Market research
+
+- `/sites/<id>/research`: business name, offer, market and up to 3 rival sites. The Trigger.dev task `research-run` reads the own site and the rivals through the same egress proxy, asks Claude (with web search) up to 5 customer questions, then writes gaps, ideas and one page brief.
+- Code, not the model, decides whether the business was named or its site cited, and drops any address that wasn't crawled.
+- It measures Claude's answers only, not ChatGPT, Gemini or Copilot. Ideas are judgements, not search volumes.
+- Limits: 10 reports a day per workspace, one at a time per site. One attempt, so a failure is not paid for twice.
 
 ## Scheduled audits and emails
 

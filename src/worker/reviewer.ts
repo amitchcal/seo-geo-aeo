@@ -32,7 +32,7 @@ export type ReviewOutput = z.infer<typeof ReviewOutput>;
 export interface ReviewItem { id: string; why: string }
 
 export interface ReviewRequest {
-  skill: "seo" | "aeo" | "geo";
+  skill: "seo" | "aeo" | "geo" | "quality";
   /** SKILL.md plus scoring.md: the same instructions the skill follows in Claude Code. */
   instructions: string;
   /** Draft findings that need judgment, with their evidence. */

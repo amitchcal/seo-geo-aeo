@@ -2,7 +2,7 @@
 """Pre-fill result.json for one skill from the run's signals, so mechanical checks are
 decided the same way every run (stable evidence methods = trustworthy re-audits).
 
-Usage: python draft_result.py --run-dir <run_dir> --skill seo|aeo|geo
+Usage: python draft_result.py --run-dir <run_dir> --skill seo|aeo|geo|quality
 Writes <run_dir>/<skill>/result.json and <run_dir>/<skill>/review.json.
 
 review.json lists every finding the model MUST review before finalising: checks that
@@ -25,7 +25,7 @@ DISCLAIMER = ("These findings improve eligibility and signals for search engines
               "No audit can guarantee rankings, rich results, answer selection or AI citations; those depend on "
               "factors outside the site owner's control.")
 SKILL_VERSION = "1.0.0"
-NAMES = {"seo": "seo-audit", "aeo": "aeo-audit", "geo": "geo-audit"}
+NAMES = {"seo": "seo-audit", "aeo": "aeo-audit", "geo": "geo-audit", "quality": "quality-audit"}
 
 
 def load(path):
@@ -46,6 +46,7 @@ class Ctx:
         self.seo = load(os.path.join(s, "seo_signals.json"))
         self.aeo = load(os.path.join(s, "aeo_signals.json"))
         self.geo = load(os.path.join(s, "geo_signals.json"))
+        self.quality = load(os.path.join(s, "quality_signals.json"))
         self.schema = load(os.path.join(s, "schema.json"))
         self.robots = load(os.path.join(s, "robots.json"))
         self.llms = load(os.path.join(s, "llms.json"))
@@ -494,7 +495,103 @@ def geo_rules(c: Ctx) -> dict:
     return R
 
 
-RULES = {"seo": seo_rules, "aeo": aeo_rules, "geo": geo_rules}
+# ----------------------------------------------------------------------------- Website quality
+
+def quality_rules(c: Ctx) -> dict:
+    q = c.quality
+    if not q:
+        return {}
+    R, home, H = {}, q["home"], {k.lower(): v for k, v in (q.get("headers") or {}).items()}
+    # A page that is nearly empty without JavaScript can't be judged from its raw HTML.
+    pages = [p for p in q["pages"] if p["words"] >= 30]
+    if not pages:
+        for i in ("A11Y-LABELS", "A11Y-NAMES", "A11Y-FRAMES", "UX-CTA", "UX-CONTACT", "UX-LONG-FORMS", "UX-IMAGE-SIZE", "UX-TRUST",
+                  "PRIV-POLICY", "POLISH-PLACEHOLDER", "POLISH-COPYRIGHT"):
+            R["QLT-" + i] = NA("tool_unavailable", "pages carry almost no text without JavaScript, so their raw HTML can't be judged")
+
+    def listed(key, sev, source, detail, status="warn", review=None, empty="no issues found", conf="high"):
+        return simple([p for p in pages if p[key]], sev, source, detail, status=status, review=review, empty_detail=empty, conf=conf)
+
+    if pages:
+        R["QLT-A11Y-LABELS"] = listed("unlabelled_fields", "medium", "html", lambda p: f"fields without a label: {p['unlabelled_fields'][:5]}", "fail")
+        R["QLT-A11Y-NAMES"] = listed("nameless_controls", "medium", "html", lambda p: f"{p['nameless_count']} without text or aria-label, e.g. {', '.join(p['nameless_controls'][:3])}", "fail")
+        R["QLT-A11Y-FRAMES"] = listed("frames_untitled", "low", "html", lambda p: f"iframe without title: {p['frames_untitled'][:2]}")
+        key = [p for p in pages if p["key_page"]]
+        nocta = [p for p in key if not p["cta"]]
+        R["QLT-UX-CTA"] = F("warn", "medium", [p["url"] for p in nocta], [ev("html", "no link or button with an action word", p["url"]) for p in nocta[:5]], conf="medium",
+                            review="wording varies: pass if the page has a clear next step in other words or another language") if nocta else \
+            F("pass", ev=[ev("html", f"{len(key)} key pages have an action link or button, e.g. {', '.join(key[0]['cta'][:3]) if key else 'none'}")])
+        R["QLT-UX-CONTACT"] = F("pass", ev=[ev("html", "phone, email, WhatsApp, form or contact link found")]) if any(p["contact_route"] for p in pages) else \
+            F("fail", "medium", [], [ev("html", "no phone, email, WhatsApp, form or contact link on any page read")])
+        R["QLT-UX-LONG-FORMS"] = listed("long_forms", "low", "html", lambda p: f"form with {max(p['long_forms'])} visible fields",
+                                        review="pass for forms that need the detail, such as applications or checkout")
+        uns = [p for p in pages if p["images_unsized"]]
+        R["QLT-UX-IMAGE-SIZE"] = simple(uns, "low", "html", lambda p: f"{p['images_unsized']} of {p['images']} images without width and height, e.g. {', '.join(p['images_unsized_examples'][:2])}",
+                                        status="warn", conf="medium", empty_detail="images carry dimensions")
+        proof = [p for p in key if p["proof"]]
+        R["QLT-UX-TRUST"] = F("pass", ev=[ev("text", "customer proof found", p["url"]) for p in proof[:3]]) if proof else \
+            F("warn", "low", [], [ev("text", f"no testimonials, reviews, client names or case studies on {len(key)} key pages")], conf="low",
+              review="never suggest inventing proof; pass for sites where it does not apply, such as documentation")
+        R["QLT-PRIV-POLICY"] = F("pass", ev=[ev("html", "privacy link found")]) if any(p["privacy_link"] for p in pages) else \
+            F("fail", "medium", [], [ev("html", "no link to a privacy policy on any page read")])
+        R["QLT-POLISH-PLACEHOLDER"] = listed("placeholder", "high", "text", lambda p: f"'{p['placeholder']}'", "fail", "confirm it is leftover text, not a quotation")
+        dated = [p for p in pages if p["copyright_year"]]
+        old = [p for p in dated if p["copyright_year"] < q["year"]]
+        # In January many sites still show last year; that is not worth a finding.
+        if old and dt.date.today().month == 1:
+            old = [p for p in old if p["copyright_year"] < q["year"] - 1]
+        R["QLT-POLISH-COPYRIGHT"] = NA("not_applicable", "no copyright year shown") if not dated else \
+            simple(old, "low", "text", lambda p: f"shows {p['copyright_year']}, current year {q['year']}", status="warn", empty_detail="copyright year is current")
+    allp = q["pages"]
+    sec = [p for p in allp if p["secrets"]]
+    R["QLT-SEC-SECRETS"] = simple(sec, "critical", "html", lambda p: ", ".join(f"{x['kind']} {x['masked']}" for x in p["secrets"]), conf="medium",
+                                  review="a match looks like a private key; confirm it is not a documentation example. Advise replacing the key, not only removing it",
+                                  empty_detail="no known private key formats in page code")
+    R["QLT-SEC-FORMS"] = simple([p for p in allp if p["insecure_forms"]], "high", "html", lambda p: f"form posts to {p['insecure_forms'][:2]}")
+    csp = H.get("content-security-policy", "")
+    miss = [n for n, ok in (("Content-Security-Policy", csp), ("clickjacking protection (X-Frame-Options or frame-ancestors)", H.get("x-frame-options") or "frame-ancestors" in csp),
+                            ("X-Content-Type-Options", H.get("x-content-type-options")), ("Referrer-Policy", H.get("referrer-policy"))) if not ok]
+    R["QLT-SEC-HEADERS"] = F("fail" if len(miss) >= 3 else "warn", "medium" if len(miss) >= 3 else "low", [], [ev("http", "missing: " + ", ".join(miss), home)]) if miss else \
+        F("pass", ev=[ev("http", "main protection headers present", home)])
+    ck = q["cookies"]
+    weak = [x for x in ck["cookies"] if x["missing"]]
+    R["QLT-SEC-COOKIES"] = NA("http_error", "home page could not be fetched again to read its cookies") if not ck["checked"] else \
+        F("warn", "low", [], [ev("http", f"cookie {x['name']} without {', '.join(x['missing'])}", home) for x in weak[:6]]) if weak else \
+        F("pass", ev=[ev("http", f"{len(ck['cookies'])} cookie(s) set by the server, none missing Secure or SameSite", home)])
+    vers = [f"{h}: {H[h]}" for h in ("server", "x-powered-by") if any(ch.isdigit() for ch in H.get(h, ""))]
+    R["QLT-SEC-DISCLOSURE"] = F("warn", "info", [], [ev("http", v, home) for v in vers]) if vers else F("pass", ev=[ev("http", "no software version in the response headers", home)])
+    nf = q["not_found"]
+    if nf["status"] is None:
+        R["QLT-UX-404"] = NA("blocked_by_robots" if "robots" in (nf.get("error") or "") else "http_error", nf.get("error") or "no response")
+    else:
+        good = nf["status"] in (404, 410)
+        R["QLT-UX-404"] = F("pass", ev=[ev("http", f"made-up address returned {nf['status']}", nf["url"])]) if good else \
+            NA("http_error", f"made-up address returned {nf['status']}, so the missing-page behaviour is unknown") if nf["status"] in (401, 403, 429) or nf["status"] >= 500 else \
+            F("fail", "medium", [], [ev("http", f"made-up address returned {nf['status']} instead of 404", nf["url"], nf["status"])])
+    tr = [p for p in allp if p["trackers"]]
+    untold = [p for p in tr if not p["consent_tool"]]
+    R["QLT-PRIV-CONSENT"] = NA("not_applicable", "no known tracking tools in the page code") if not tr else \
+        F("warn", "medium", [p["url"] for p in untold], [ev("html", f"loads {p['trackers']}, no consent tool recognised", p["url"]) for p in untold[:5]], conf="medium",
+          review="consent may load through a tag manager. Say the need depends on the visitors' country; this is not legal advice") if untold else \
+        F("pass", ev=[ev("html", f"tracking tools {tr[0]['trackers']} alongside a consent tool")], conf="medium")
+    many = [p for p in allp if len(p["third_party_hosts"]) > 8]
+    R["QLT-PRIV-THIRD-PARTY"] = simple(many, "low", "html", lambda p: f"{len(p['third_party_hosts'])} outside hosts: {p['third_party_hosts'][:8]}", status="warn",
+                                       empty_detail="8 or fewer outside hosts on every page")
+    R["QLT-POLISH-FAVICON"] = F("pass", ev=[ev("html", "tab icon declared")]) if any(p["favicon"] for p in allp) else \
+        F("warn", "low", [], [ev("html", "no rel=icon link; browsers fall back to /favicon.ico")], conf="medium") if allp else NA("http_error", "no readable pages")
+    lab = [r for r in (c.cwv or {}).get("results", []) if r.get("assessed") and (r.get("accessibility") or {}).get("score") is not None]
+    if not lab:
+        why = ((c.cwv or {}).get("results") or [{}])[0].get("reason", "PageSpeed Insights did not run")
+        R["QLT-A11Y-RENDERED"] = NA("api_quota" if "429" in why else "tool_unavailable", f"{why[:200]}. Set PSI_API_KEY and rerun.")
+    else:
+        bad = [r for r in lab if r["accessibility"]["failed"]]
+        R["QLT-A11Y-RENDERED"] = F("fail" if any(r["accessibility"]["score"] < 0.9 for r in bad) else "warn", "medium", [r["url"] for r in bad],
+                                   [ev("psi", f"{x['title']} ({x['items']} place(s)) {x['example']}", r["url"]) for r in bad for x in r["accessibility"]["failed"][:4]][:8]) if bad else \
+            F("pass", ev=[ev("psi", f"Lighthouse accessibility score {round(r['accessibility']['score'] * 100)}", r["url"]) for r in lab])
+    return R
+
+
+RULES = {"seo": seo_rules, "aeo": aeo_rules, "geo": geo_rules, "quality": quality_rules}
 XREF = {
     "seo": [("GEO-ACCESS-NOJS", "geo-audit", "Content that needs JavaScript also delays or risks indexing.", lambda c: bool((c.seo or {}).get("js_dependent_suspects"))),
             ("AEO-SCHEMA-FAQ", "aeo-audit", "FAQPage markup is assessed by the AEO audit.", lambda c: "FAQPage" in (c.schema or {}).get("summary", {}).get("type_counts", {}))],
@@ -502,13 +599,15 @@ XREF = {
             ("SEO-ONPAGE-HEADINGS", "seo-audit", "Heading hierarchy problems on answer pages.", lambda c: bool((c.seo or {}).get("headings")))],
     "geo": [("SEO-CRAWL-ROBOTS", "seo-audit", "Search-engine indexes feed AI Overviews and Bing-grounded assistants.", lambda c: True),
             ("AEO-ENTITY-CLARITY", "aeo-audit", "Plain who/what/where openings also make the brand easier to describe accurately.", lambda c: True)],
+    "quality": [("SEO-TECH-HTTPS", "seo-audit", "Encryption for whole pages is assessed by the SEO audit.", lambda c: not (c.quality or {}).get("https", True)),
+                ("SEO-TECH-CWV", "seo-audit", "Loading speed is assessed by the SEO audit.", lambda c: True)],
 }
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--run-dir", required=True)
-    ap.add_argument("--skill", required=True, choices=["seo", "aeo", "geo"])
+    ap.add_argument("--skill", required=True, choices=["seo", "aeo", "geo", "quality"])
     a = ap.parse_args()
     c = Ctx(a.run_dir)
     reg = json.load(open(os.path.join(SHARED, "finding-ids.json"), encoding="utf-8"))
@@ -519,7 +618,7 @@ def main():
     for item in [i for i in reg["ids"] if i["skill"] == skill]:
         r = decided.get(item["id"])
         if r is None:
-            src = {"seo": "seo_signals.json", "aeo": "aeo_signals.json", "geo": "geo_signals.json"}[a.skill]
+            src = {"seo": "seo_signals.json", "aeo": "aeo_signals.json", "geo": "geo_signals.json", "quality": "quality_signals.json"}[a.skill]
             r = NA("tool_unavailable", f"{src} missing or failed; see run.json helpers")
         f = {"id": item["id"], "category": item["category"], "title": item["title"], "status": r["status"],
              "severity": r["severity"], "confidence": r["confidence"], "evidence_method": item["method"],

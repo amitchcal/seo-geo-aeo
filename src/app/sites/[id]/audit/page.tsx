@@ -20,7 +20,7 @@ export default async function ChooseAuditsPage({ params, searchParams }: { param
       <main className="mx-auto max-w-xl px-6 py-10">
         {isNew && <div className="mb-6"><Notice title="Site saved">{site.url} is ready to audit.</Notice></div>}
         <h1 className="text-3xl font-semibold">Audit {site.label}</h1>
-        <p className="mt-2 text-ink-muted">Choose what to check. Most people run all three.</p>
+        <p className="mt-2 text-ink-muted">Choose what to check. Most people run all four.</p>
         <div className="mt-8"><ChooseAuditsForm siteId={site.id} /></div>
       </main>
     </>

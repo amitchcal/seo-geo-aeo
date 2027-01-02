@@ -2,7 +2,7 @@ import { SKILL_INFO } from "@/lib/runs";
 import { changeSummary, openCount, overallScore, type Report } from "@/lib/results";
 import { Score } from "./score";
 
-/** Overall score beside the three audits, read as one panel rather than a grid of cards. */
+/** Overall score beside each audit, read as one panel rather than a grid of cards. */
 export function ResultsOverview({ reports }: { reports: Report[] }) {
   const overall = overallScore(reports);
   return (

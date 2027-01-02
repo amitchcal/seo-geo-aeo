@@ -4,9 +4,12 @@ import { notFound } from "next/navigation";
 import { requireWorkspace } from "@/lib/workspace";
 import { supabaseServer } from "@/lib/supabase/server";
 import { AppHeader, LinkButton } from "@/components/ui";
-import { SKILL_INFO, type Skill } from "@/lib/runs";
-import { scoreBand, scoreTrend, type SkillName } from "@/lib/results";
+import { SKILL_INFO, SKILLS } from "@/lib/runs";
+import { scoreBand, scoreTrend, type Report, type SkillName } from "@/lib/results";
 import { ScoreTrend } from "@/components/results/trend";
+import { SearchTeam } from "@/components/team";
+import { searchTeam } from "@/lib/team";
+import type { ResearchReport } from "@/lib/research";
 import { ScheduleForm } from "./schedule-form";
 import { adminRpc } from "@/lib/supabase/admin";
 import { getEntitlement } from "@/lib/licensing/entitlements";
@@ -34,10 +37,14 @@ export default async function SitePage({ params }: { params: Promise<{ id: strin
     scores: Object.fromEntries((r.audit_results ?? []).map((x) => [x.skill, x.score === null ? null : Number(x.score)])) as Partial<Record<SkillName, number | null>>,
   })));
   const busy = runs.some((r) => !["done", "failed"].includes(r.status));
-  const [{ data: sched }, ent] = await Promise.all([
+  const lastDone = runs.find((r) => r.status === "done");
+  const [{ data: sched }, ent, { data: results }, { data: research }] = await Promise.all([
     supabase.from("schedules").select("cadence, skills, notify_user_ids, next_run_at, enabled, last_skip_reason").eq("site_id", site.id).maybeSingle(),
     getEntitlement(adminRpc(), workspace.id),
+    lastDone ? supabase.from("audit_results").select("report").eq("run_id", lastDone.id) : Promise.resolve({ data: null }),
+    supabase.from("research_reports").select("report").eq("site_id", site.id).eq("status", "done").order("created_at", { ascending: false }).limit(1).maybeSingle(),
   ]);
+  const team = searchTeam(results?.map((r) => r.report as Report) ?? null, (research?.report as ResearchReport | undefined) ?? null);
   const skipped = skipReasonText(sched?.last_skip_reason ?? null);
 
   return (
@@ -50,9 +57,13 @@ export default async function SitePage({ params }: { params: Promise<{ id: strin
             <h1 className="text-3xl font-semibold">{site.label}</h1>
             <p className="mt-1 text-sm text-ink-muted">{site.url}</p>
           </div>
-          {!busy && <LinkButton href={`/sites/${site.id}/audit`}>{runs.length ? "Run a new audit" : "Run the first audit"}</LinkButton>}
+          <span className="flex flex-wrap gap-3">
+            <LinkButton href={`/sites/${site.id}/research`} variant="quiet">Market research</LinkButton>
+            {!busy && <LinkButton href={`/sites/${site.id}/audit`}>{runs.length ? "Run a new audit" : "Run the first audit"}</LinkButton>}
+          </span>
         </div>
 
+        <SearchTeam members={team} siteId={site.id} runId={lastDone?.id} />
         <ScoreTrend trend={trend} />
 
         <section className="mt-8 rounded-lg border border-rule bg-surface p-5">
@@ -82,7 +93,7 @@ export default async function SitePage({ params }: { params: Promise<{ id: strin
             <thead className="bg-paper text-left text-ink-muted">
               <tr>
                 <th className="px-4 py-3 font-medium">Date</th>
-                {(["seo-audit", "aeo-audit", "geo-audit"] as Skill[]).map((s) => <th key={s} className="px-4 py-3 font-medium">{SKILL_INFO[s].short}</th>)}
+                {SKILLS.map((s) => <th key={s} className="px-4 py-3 font-medium">{SKILL_INFO[s].short}</th>)}
                 <th className="px-4 py-3 font-medium">Status</th>
                 <th className="px-4 py-3" />
               </tr>
@@ -93,7 +104,7 @@ export default async function SitePage({ params }: { params: Promise<{ id: strin
                 return (
                   <tr key={r.id}>
                     <td className="px-4 py-3">{shortDate(r.created_at)}<br /><span className="text-ink-muted">{r.run_label}</span></td>
-                    {(["seo-audit", "aeo-audit", "geo-audit"] as Skill[]).map((s) => {
+                    {SKILLS.map((s) => {
                       const v = scores[s];
                       return (
                         <td key={s} className="px-4 py-3">

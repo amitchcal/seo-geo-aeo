@@ -1,7 +1,7 @@
 "use client";
 import { useActionState } from "react";
 import { saveScheduleAction, type ScheduleState } from "../actions";
-import { SKILL_INFO } from "@/lib/runs";
+import { SKILL_INFO, SKILLS } from "@/lib/runs";
 import { Button, inputClass, Notice } from "@/components/ui";
 
 const REASONS: Record<string, string> = {
@@ -34,8 +34,8 @@ export function ScheduleForm({ siteId, allowed, current }: { siteId: string; all
         <label className="block text-sm">
           <span className="mb-1 block font-medium">Audits</span>
           <select name="audits" defaultValue={audits} className={inputClass}>
-            <option value="all">All three</option>
-            {(["seo-audit", "aeo-audit", "geo-audit"] as const).map((k) => <option key={k} value={k}>{SKILL_INFO[k].short} only</option>)}
+            <option value="all">All four</option>
+            {SKILLS.map((k) => <option key={k} value={k}>{SKILL_INFO[k].short} only</option>)}
           </select>
         </label>
         <label className="flex items-center gap-2 self-end pb-3 text-sm">

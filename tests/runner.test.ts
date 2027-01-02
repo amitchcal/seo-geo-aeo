@@ -93,6 +93,21 @@ describe("running an audit", () => {
     expect(reviewer.calls[0].instructions).toContain("SEO"); // SKILL.md is the system prompt
   }, 120_000);
 
+  it("runs the website quality audit and finds the sample site's real gaps", async () => {
+    const { runId } = await newRun(["quality-audit"]);
+    const res = await processRun(rpc, runId, opts(mockReviewer()));
+    expect(res, JSON.stringify(res)).toMatchObject({ status: "done" });
+    const { rows: [r] } = await pool.query("select skill, score, report from audit_results where run_id = $1", [runId]);
+    expect(r.skill).toBe("quality-audit");
+    const status = Object.fromEntries(r.report.findings.map((f: { id: string; status: string }) => [f.id, f.status]));
+    expect(Object.keys(status).filter((id) => id.startsWith("QLT-"))).toHaveLength(21);
+    expect(status["QLT-SEC-HEADERS"]).toBe("fail");
+    expect(status["QLT-SEC-SECRETS"]).toBe("pass");
+    expect(status["QLT-UX-404"]).toBe("pass");          // the sample site answers 404 correctly
+    expect(status["QLT-A11Y-RENDERED"]).toBe("not_assessed"); // no speed service in tests, never guessed
+    expect(status["QLT-PRIV-POLICY"]).not.toBe("pass"); // it has no privacy page
+  }, 60_000);
+
   it("a re-audit compares against the previous run", async () => {
     const { org, user, siteId, runId } = await newRun(["seo-audit"]);
     await processRun(rpc, runId, opts(mockReviewer()));
