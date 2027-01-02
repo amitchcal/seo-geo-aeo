@@ -1,5 +1,5 @@
 import PDFDocument from "pdfkit";
-import { categoryLabel, coverageNote, isPartial, overallScore, scoreBand, SEVERITY_LABEL, SKILL_ORDER, topPriorities, type Finding, type Report } from "@/lib/results";
+import { categoryLabel, coverageNote, isOpen, isPartial, overallScore, scoreBand, SEVERITY_LABEL, SKILL_ORDER, topPriorities, type Finding, type Report } from "@/lib/results";
 import { DISCLAIMER, type ExportContext } from "./markdown";
 
 // A printable PDF of a run's results, drawn directly from the stored reports.
@@ -73,7 +73,7 @@ export function runPdf(reports: Report[], ctx: ExportContext & { runLabel: strin
     doc.addPage();
     heading(NAME[r.audit.skill], 18);
     body(`Score ${r.score.overall === null ? "-" : r.score.overall.toFixed(1)} / 100. ${r.summary.headline}`, MUTED);
-    const open = r.findings.filter((f) => f.status === "fail" || f.status === "warn");
+    const open = r.findings.filter(isOpen);
     const byCat = new Map<string, Finding[]>();
     for (const f of open) byCat.set(f.category, [...(byCat.get(f.category) ?? []), f]);
     if (!open.length) { doc.moveDown(); body("No open issues in this audit."); }
@@ -90,6 +90,8 @@ export function runPdf(reports: Report[], ctx: ExportContext & { runLabel: strin
     }
     const passed = r.findings.filter((f) => f.status === "pass").length;
     const na = r.findings.filter((f) => f.status === "not_assessed").length;
+    const marked = r.findings.filter((f) => f.mark);
+    if (marked.length) { doc.moveDown(0.6); body(`Accepted or marked as a false alarm by the owner: ${marked.map((f) => f.title).join("; ")}.`, MUTED, 9); }
     doc.moveDown(0.6);
     body(`${passed} checks passed${na ? `; ${na} could not be checked in this run` : ""}.`, MUTED, 9);
   }

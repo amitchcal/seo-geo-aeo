@@ -5,6 +5,8 @@ export type SkillName = "seo-audit" | "aeo-audit" | "geo-audit" | "quality-audit
 export type Severity = "critical" | "high" | "medium" | "low" | "info" | "none";
 export type Status = "fail" | "warn" | "pass" | "not_assessed";
 
+export interface FindingMark { kind: "accepted" | "false_alarm"; note: string | null; marked_at: string }
+
 export interface Finding {
   id: string;
   category: string;
@@ -18,7 +20,14 @@ export interface Finding {
   recommendation?: string;
   not_assessed_reason?: { code: string; detail: string };
   fix?: { task_id?: string; files?: string[]; effort?: "S" | "M" | "L"; risky?: boolean };
+  /** Set by applyMarks (marks.ts), never stored in the report. */
+  mark?: FindingMark;
+  /** Was marked, but has become worse since, so it counts as open again. */
+  markOutgrown?: FindingMark["kind"];
 }
+
+/** Needs attention: found by the audit, and not accepted or marked as a false alarm. */
+export const isOpen = (f: Finding): boolean => (f.status === "fail" || f.status === "warn") && !f.mark;
 
 /** How much of an audit ran, as finalize.py wrote it (scoring.md v1.1). */
 export interface Coverage { checks_run: number; checks_applicable: number; partial: boolean; missing_required: string[]; not_run: string[] }
@@ -97,7 +106,7 @@ export function topPriorities(reports: Report[], n = 5): Priority[] {
   for (const r of reports) {
     for (const f of r.findings) {
       const w = deduction(f, r.audit.crawl.pages_fetched);
-      if (f.status === "fail" || f.status === "warn") all.push({ ...f, skill: r.audit.skill, weight: w });
+      if (isOpen(f)) all.push({ ...f, skill: r.audit.skill, weight: w });
     }
   }
   all.sort((a, b) =>
@@ -108,14 +117,15 @@ export function topPriorities(reports: Report[], n = 5): Priority[] {
   return all.slice(0, n);
 }
 
-export interface FindingGroup { category: string; open: Finding[]; passed: Finding[]; notAssessed: Finding[] }
+export interface FindingGroup { category: string; open: Finding[]; marked: Finding[]; passed: Finding[]; notAssessed: Finding[] }
 
 /** Findings of one audit grouped by category; open issues first, most severe first. */
 export function groupFindings(report: Report): FindingGroup[] {
   const groups = new Map<string, FindingGroup>();
   for (const f of report.findings) {
-    const g = groups.get(f.category) ?? { category: f.category, open: [], passed: [], notAssessed: [] };
-    if (f.status === "fail" || f.status === "warn") g.open.push(f);
+    const g = groups.get(f.category) ?? { category: f.category, open: [], marked: [], passed: [], notAssessed: [] };
+    if (isOpen(f)) g.open.push(f);
+    else if (f.mark) g.marked.push(f);
     else if (f.status === "pass") g.passed.push(f);
     else g.notAssessed.push(f);
     groups.set(f.category, g);
@@ -143,17 +153,19 @@ export function categoryLabel(key: string): string {
 }
 
 export function openCount(r: Report): number {
-  return r.findings.filter((f) => f.status === "fail" || f.status === "warn").length;
+  return r.findings.filter(isOpen).length;
 }
 
 /** Re-audit counts for a skill card. */
 export function changeSummary(r: Report): { fixed: number; open: number; added: number; scoreChange: number | null } | null {
   const c = r.comparison;
   if (!c) return null;
+  const marked = new Set(r.findings.filter((f) => f.mark).map((f) => f.id));
+  const n = (ids?: string[]) => (ids ?? []).filter((id) => !marked.has(id)).length;
   return {
     fixed: c.fixed?.length ?? 0,
-    open: c.still_open?.length ?? 0,
-    added: (c.new?.length ?? 0) + (c.regressed?.length ?? 0),
+    open: n(c.still_open),
+    added: n(c.new) + n(c.regressed),
     scoreChange: typeof c.score_change === "number" ? c.score_change : null,
   };
 }
@@ -222,6 +234,7 @@ export function comparisonDetail(current: Report, previous?: Report): Comparison
     const f = now.get(id) ?? then.get(id);
     return { id, title: f?.title ?? id, severity: (now.get(id)?.severity ?? then.get(id)?.severity ?? "none") as Severity, ...extra };
   };
+  const unmarked = (id: string) => !now.get(id)?.mark;
   const bySev = (a: ChangeItem, b: ChangeItem) => SEVERITY_RANK.indexOf(a.severity) - SEVERITY_RANK.indexOf(b.severity);
   return {
     skill: current.audit.skill,
@@ -230,8 +243,8 @@ export function comparisonDetail(current: Report, previous?: Report): Comparison
     score: current.score.overall,
     scoreChange: typeof c.score_change === "number" ? c.score_change : null,
     fixed: (c.fixed ?? []).map((id) => ({ ...item(id), severity: then.get(id)?.severity ?? item(id).severity })).sort(bySev),
-    stillOpen: (c.still_open ?? []).map((id) => item(id, { before: then.get(id)?.affected_count, after: now.get(id)?.affected_count })).sort(bySev),
-    added: [...(c.regressed ?? []).map((id) => item(id, { regressed: true })), ...(c.new ?? []).map((id) => item(id))].sort(bySev),
+    stillOpen: (c.still_open ?? []).filter(unmarked).map((id) => item(id, { before: then.get(id)?.affected_count, after: now.get(id)?.affected_count })).sort(bySev),
+    added: [...(c.regressed ?? []).filter(unmarked).map((id) => item(id, { regressed: true })), ...(c.new ?? []).filter(unmarked).map((id) => item(id))].sort(bySev),
     notComparable: c.not_comparable?.length ?? 0,
   };
 }

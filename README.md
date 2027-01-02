@@ -23,6 +23,7 @@ integration API, or a customer applies a license key.
 | 7. Scheduling and email | Done: weekly or monthly schedules per site (cadence set by the plan), 15-minute tick that runs each slot at most once, summary and failure emails through Resend, sent once per run |
 | 8. Polish and agency dashboard | Done: sites overview as agency dashboard (needs-attention first, score change, open critical issues, schedule, search), empty, error, not-found and loading states, T-04 end-to-end test (`tests/walkthrough.test.ts`) |
 | 9. Website quality and market research | Done: fourth audit (`quality-audit`: accessibility, security basics, privacy, ease of use, finishing touches), market research per site, "Your search team" view, copy-ready fix instructions. Needs migration `0006` before this version is deployed |
+| 10. Screenshots, marks and visitor reviews | Done: first-screen screenshots on computer and phone, issues marked as accepted or a false alarm, AI reviews as four visitor types. Needs migration `0007` before this version is deployed |
 
 ## Set up
 
@@ -60,6 +61,13 @@ Skills are vendored in `./skills` by `scripts/sync-skills.sh` (versions in `skil
 - Code, not the model, decides whether the business was named or its site cited, and drops any address that wasn't crawled.
 - It measures Claude's answers only, not ChatGPT, Gemini or Copilot. Ideas are judgements, not search volumes.
 - Limits: 10 reports a day per workspace, one at a time per site. One attempt, so a failure is not paid for twice.
+
+## Screenshots, visitor reviews and marks
+
+- After an audit, the `run-screens` job photographs the first screen of the home page and up to two pages with the most issues. Images are kept in the database for a site's three newest photographed audits. A failure here never affects the audit.
+- `visitor-review` runs only when someone presses the button. Claude reads the screenshots and page text as four visitor types. At most 10 per workspace per day.
+- Both run Chromium on a 2 GB Trigger.dev machine (`medium-1x`), and all its traffic goes through the egress proxy. Locally, set `CHROMIUM_PATH`.
+- A mark belongs to the site and the check, so later audits keep it. It leaves the to-do lists and fix plans, never changes the score, and lapses if the issue becomes more serious or spreads to more pages.
 
 ## Scheduled audits and emails
 
