@@ -37,7 +37,7 @@ export function ResearchView({ report: r, date }: { report: ResearchReport; date
       </Section>
 
       <Section title="Does the AI assistant name you?" intro={`${v.questions} buyer questions, each asked up to ${RUNS} times, to one assistant on one day. Your business is never named in the question. Answers vary, so compare over time rather than reading it as an exact score.`}>
-        <p className="font-serif text-xl">Named in {v.named} of {v.answers} answers. Your website used as a source in {v.cited}.</p>
+        <p className="font-serif text-xl">Named in {v.named} of {v.answers} answers. {v.cited === null ? "Sources were not recorded in this test." : `Your website used as a source in ${v.cited}.`}</p>
         <div className="mt-4 rounded-lg border border-rule bg-surface">
           {r.prompts.map((p) => (
             <details key={p.question} className="border-t border-rule first:border-t-0">
