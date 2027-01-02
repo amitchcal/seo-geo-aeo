@@ -25,10 +25,20 @@ export function addUsage(a: TokenUsage, b: TokenUsage): TokenUsage {
   };
 }
 
+// Haiku 5.5 charges more for a whole request when its prompt is over 100,000 tokens.
+const HAIKU_LONG = { input: 0.5, output: 2.5, cacheRead: 0.05, cacheWrite: 0.625 };
+
+/** Cost of one request. Use this rather than costFor when the model's price depends on prompt length. */
+export function costOfRequest(model: string, u: TokenUsage): number {
+  const prompt = u.input_tokens + u.cache_read_tokens + u.cache_write_tokens;
+  return priced(model === "claude-haiku-5-5" && prompt > 100_000 ? HAIKU_LONG : (PRICES[model] ?? PRICES["claude-opus-5-6"]), u);
+}
+
 /** Cost in USD, rounded to 4 decimals. Unknown models are priced at the most expensive listed rate. */
 export function costFor(model: string, u: TokenUsage): number {
-  const p = PRICES[model] ?? PRICES["claude-opus-5-6"];
-  const usd =
-    (u.input_tokens * p.input + u.output_tokens * p.output + u.cache_read_tokens * p.cacheRead + u.cache_write_tokens * p.cacheWrite) / 1e6;
-  return Math.round(usd * 1e4) / 1e4;
+  return Math.round(priced(PRICES[model] ?? PRICES["claude-opus-5-6"], u) * 1e4) / 1e4;
+}
+
+function priced(p: (typeof PRICES)[string], u: TokenUsage): number {
+  return (u.input_tokens * p.input + u.output_tokens * p.output + u.cache_read_tokens * p.cacheRead + u.cache_write_tokens * p.cacheWrite) / 1e6;
 }

@@ -11,6 +11,8 @@ import { runPython, scriptEnvironment } from "./pipeline";
 // decided by code from the assistant's own answer, never by asking a model to judge it.
 
 const PARALLEL = 5; // answers fetched side by side, to stay inside the assistant's rate limit
+/** No new question is asked once this much is spent. The written findings cost a little more on top. */
+const MAX_USD = 2;
 const OWN_PAGES = 25;
 const RIVAL_PAGES = 15;
 
@@ -27,7 +29,7 @@ export class ResearchError extends Error {
   constructor(public code: "site_unreachable" | "assistant_failed", message: string) { super(message); }
 }
 
-export interface ResearchDeps { assistant: Assistant; proxyOptions?: EgressProxyOptions; skillsDir?: string; python?: string; delaySeconds?: number }
+export interface ResearchDeps { assistant: Assistant; proxyOptions?: EgressProxyOptions; skillsDir?: string; python?: string; delaySeconds?: number; maxUsd?: number }
 
 async function readSite(url: string, max: number, proxyUrl: string, deps: ResearchDeps): Promise<SitePages> {
   const domain = domainOf(url);
@@ -76,8 +78,11 @@ export async function runResearch(siteUrl: string, inputs: ResearchInputs, deps:
 
   // Answers change from one time to the next, so each question is asked several times.
   const nameQuestion = `What is ${inputs.brand} and what does it offer?`;
-  const asks = [...questions, nameQuestion].flatMap((q) => Array.from({ length: RUNS }, () => q));
+  // Round by round, so reaching the spending limit costs repeats rather than whole questions.
+  const asks = Array.from({ length: RUNS }, () => [...questions, nameQuestion]).flat();
+  let limited = false;
   const answers = await pooled(asks, PARALLEL, async (question) => {
+    if (deps.assistant.cost() >= (deps.maxUsd ?? MAX_USD)) { limited = true; return null; }
     try {
       const { answer, sources } = await deps.assistant.ask(question, inputs.market);
       return { question, answer, sources, named: mentionsBrand(answer, inputs.brand, own.domain), cited: sources.some((s) => domainOf(s.url) === own.domain) };
@@ -96,7 +101,7 @@ export async function runResearch(siteUrl: string, inputs: ResearchInputs, deps:
     return [{ question, answer: shown.answer, sources, brandMentioned: named > 0, siteCited: cited > 0, runs: { answered: mine.length, named, cited } }];
   });
   // Too few answers would give a share that means nothing.
-  if (prompts.reduce((n, p) => n + p.runs!.answered, 0) < (questions.length * RUNS * 2) / 3) throw new ResearchError("assistant_failed", "too many questions went unanswered");
+  if (prompts.reduce((n, p) => n + p.runs!.answered, 0) < (questions.length * (limited ? 1 : RUNS) * 2) / 3) throw new ResearchError("assistant_failed", "too many questions went unanswered");
   const about = got.filter((x) => x.question === nameQuestion);
 
   const found = await deps.assistant.findings({ inputs, own, rivals, prompts });
