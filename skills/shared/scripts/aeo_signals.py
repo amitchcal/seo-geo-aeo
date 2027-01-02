@@ -73,10 +73,14 @@ def main():
         blocks = d["blocks"]
         qa = []
         for i, b in enumerate(blocks):
-            if not b["tag"].startswith("h") or not is_question(b["text"]):
+            # fold-out questions: <summary> with a heading inside gives two blocks with the same text
+            fold = b["tag"] == "summary" and not (i and blocks[i - 1]["text"] == b["text"])
+            if not (b["tag"].startswith("h") or fold) or not is_question(b["text"]):
                 continue
             ans = None
             for nb in blocks[i + 1:i + 4]:
+                if nb["text"] == b["text"]:
+                    continue
                 if nb["tag"].startswith("h") and nb["tag"] != "h":
                     break
                 ans = nb

@@ -1,4 +1,4 @@
-# Scoring rules (v1.1)
+# Scoring rules (v1.2)
 
 Used by `scripts/finalize.py`, which computes every number below. The model never types a score by hand.
 
@@ -57,6 +57,10 @@ The AEO category `buyer_questions` (40% of the AEO score) is not a deduction. It
 ### Partial audits (v1.1)
 
 `score.coverage` says how much of the audit ran. The audit is **partial** when a check listed in `finding-ids.json → required_checks` did not run, or when under 60% of the applicable checks ran. Checks that are `not_applicable` are not counted as skipped. A partial score is always shown with the word "Partial" and the number of checks that did not run, never as a plain result. Apart from `buyer_questions`, the formula is the same as v1.0.
+
+### More checks, same formula (v1.2)
+
+v1.2 adds 14 checks (marked `"added"` and `integrity.*` in `finding-ids.json`, plus `AEO-ANSWER-STANDALONE`) and changes nothing in the formula. More checks can lower a score without any change to the site, so `finalize.py` leaves `score_change` empty between v1.1 and v1.2. A failed check that the earlier run did not have is listed as **new**, which here means "newly checked", not "newly broken". Say so in the headline of the first v1.2 report.
 
 ### Readiness is not visibility (v1.1)
 

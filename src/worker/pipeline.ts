@@ -57,9 +57,9 @@ export class PipelineError extends Error {
 
 const SKILL_DIR: Record<SkillKey, string> = { seo: "seo-audit", aeo: "aeo-audit", geo: "geo-audit", quality: "quality-audit" };
 const SIGNALS: Record<SkillKey, string[]> = {
-  seo: ["seo_signals.json", "schema.json", "robots.json", "cwv.json", "render.json"],
-  aeo: ["question_coverage.json", "aeo_signals.json", "schema.json"],
-  geo: ["geo_signals.json", "schema.json", "robots.json", "llms.json", "ua_access.json", "render.json"],
+  seo: ["seo_signals.json", "integrity.json", "schema.json", "robots.json", "cwv.json", "render.json"],
+  aeo: ["question_coverage.json", "integrity.json", "aeo_signals.json", "schema.json"],
+  geo: ["geo_signals.json", "integrity.json", "schema.json", "robots.json", "llms.json", "ua_access.json", "render.json"],
   quality: ["quality_signals.json", "cwv.json"],
 };
 const SIGNAL_CAP = 30_000; // characters per signals file sent to the reviewer

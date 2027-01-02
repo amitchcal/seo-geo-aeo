@@ -5,7 +5,7 @@ description: Audits a live website (and optionally its source repo) for classic 
 
 # SEO audit
 
-Version 1.0.0. Owns the `SEO-*` finding ids in `../shared/finding-ids.json`.
+Version 1.1.0. Owns the `SEO-*` finding ids in `../shared/finding-ids.json`.
 
 ## Scope
 
@@ -41,7 +41,7 @@ Nobody controls rankings. Search engines weigh hundreds of signals, competitors 
    Note the printed `run_dir`, `signals_dir`, `output_dir` and `previous_result`. If another skill already crawled in this run, pass `--run-id` to reuse the crawl.
    **Pre-fill:** `python SHARED/scripts/draft_result.py --run-dir <run_dir> --skill seo` writes a draft `result.json` (every check decided by fixed rules, with evidence) and `review.json` (the checks you must judge or confirm). Mechanical checks stay exactly as drafted unless the evidence is wrong; that keeps evidence methods identical between runs. Replace every `DRAFT` text: finalize.py rejects leftovers.
 
-2. **Read the evidence:** `signals/seo_signals.json`, `signals/schema.json`, `signals/robots.json`, `signals/cwv.json`, `signals/render.json`, `signals/repo.json` (if present), `crawl/meta.json` and `run.json → helpers`. Open `crawl/parsed/<id>.json` or `crawl/html/<id>.html` when you need to look closer.
+2. **Read the evidence:** `signals/seo_signals.json`, `signals/integrity.json`, `signals/schema.json`, `signals/robots.json`, `signals/cwv.json`, `signals/render.json`, `signals/repo.json` (if present), `crawl/meta.json` and `run.json → helpers`. Open `crawl/parsed/<id>.json` or `crawl/html/<id>.html` when you need to look closer.
 3. **Decide each check.** For every `SEO-*` id in the check map below, pick exactly one status (`fail`, `warn`, `pass`, `not_assessed`) using the rules in `SHARED/scoring.md`. Use the registry's `default_severity` and `method`, and adjust severity only for the reasons scoring.md allows.
 4. **Use judgment only where the map says so** (for example deciding whether a noindex page was meant to be indexed, or whether a thin page is a utility page). Base it on evidence you can quote, and lower `confidence` when intent is unclear.
 5. **Map fixes to files.** If `repo.json` is available, name the files from `files_by_concern` (head_meta, robots, sitemap, redirects, jsonld). Open them to confirm before naming them. Otherwise write "Location unknown (no repo access)" and say where such code usually lives for the detected platform.
@@ -74,6 +74,8 @@ A check with no evidence is `not_assessed`, never `pass` and never `fail`.
 
 ## Check map
 
+`signals/integrity.json` finds candidates by wording and markup. **Read the page before keeping a fail or warn.** What is proven, what is only assumed, and which bot supports which claim: `../shared/evidence.md`.
+
 | Finding id | Evidence source | Fail / warn rule (pass otherwise) |
 |---|---|---|
 | SEO-CRAWL-ROBOTS | robots.json (Googlebot, Bingbot), meta.robots.status | Googlebot or Bingbot blocked from `/` or a key section → fail (critical if `/`). robots.txt 5xx → fail critical. robots.txt 404 → pass, with a note. |
@@ -87,7 +89,9 @@ A check with no evidence is `not_assessed`, never `pass` and never `fail`.
 | SEO-CRAWL-LINKS-TO-REDIRECTS | internal_links_to_redirects | Any → warn. |
 | SEO-CRAWL-CANONICAL | canonical_issues | Conflicting, cross-domain or pointing to non-200/noindex → fail. Missing → warn. `canonicalised_elsewhere` → judge: fine for real variants, a fail if the page is unique. |
 | SEO-CRAWL-NOINDEX | noindex_pages | Judge intent: noindex on home, nav or sitemap-listed pages → fail. On thank-you, search or utility pages → pass. |
+| SEO-CRAWL-SNIPPET *(added)* | integrity.json snippet | `nosnippet`, `max-snippet:0` or a passed `unavailable_after` on an indexable page → fail high. `max-snippet` under 50, `max-image-preview:none` or `data-nosnippet` over half the text → warn low. Google shows a page in its AI features only when it is indexed and eligible for a snippet. Pass if the owner chose it. |
 | SEO-CRAWL-ORPHANS | orphan_pages | Indexable orphans → warn. Medium confidence when the page cap was hit. |
+| SEO-CRAWL-CLICK-DEPTH *(added)* | integrity.json click_depth | Any page over 3 clicks from home → warn low. Medium confidence when the page cap was hit. |
 | SEO-CRAWL-DUPLICATES | duplicate_exact, duplicate_near, trailing_slash_duplicates | Exact duplicates without a shared canonical → fail. Near-duplicates → warn. |
 | SEO-CRAWL-SOFT404 | soft_404_suspects | Any → warn (open the page to confirm). |
 | SEO-CRAWL-META-REFRESH | meta_refresh | Any → warn. |
@@ -100,6 +104,7 @@ A check with no evidence is `not_assessed`, never `pass` and never `fail`.
 | SEO-ONPAGE-HEADINGS | headings | No H1 on an indexable content page → fail. Multiple H1s or skipped levels → warn. |
 | SEO-ONPAGE-ALT | image_alt | Content images without alt → warn. Empty `alt=""` counts as decorative and is fine. |
 | SEO-ONPAGE-INTERNAL-LINKS | low_inlink_pages, anchor_text | Key pages with fewer than 2 inlinks or generic anchors → warn. |
+| SEO-ONPAGE-DEAD-LINKS *(added)* | integrity.json dead_links | Link to localhost or a mistyped address → fail. Empty link or missing page section → warn low; pass if it is a button run by a script. Links that return 404 belong to SEO-CRAWL-BROKEN-LINKS. |
 | SEO-ONPAGE-URLS | url_structure.issues | Session ids → fail. Others → warn low. |
 | SEO-ONPAGE-HREFLANG | hreflang | No hreflang and a single language → `not_assessed` / `not_applicable`. Missing return links or invalid codes → fail. No x-default → warn. |
 | SEO-ONPAGE-LANG *(added)* | html_lang_missing | Any → warn. |
@@ -112,9 +117,12 @@ A check with no evidence is `not_assessed`, never `pass` and never `fail`.
 | SEO-TECH-PAGE-WEIGHT | heavy_html, cwv lab total-byte-weight | HTML over 500 KB, or a total over 3 MB on mobile → warn. |
 | SEO-SD-ERRORS | schema.json errors (see exclusions) | Any error on a type this skill owns → fail. |
 | SEO-SD-WARNINGS | schema.json warnings (see exclusions) | Any → warn low. Mention `google_display_notes` for retired rich results as context. |
+| SEO-SD-VISIBLE *(added)* | integrity.json markup | A price or rating in the markup that a reader cannot see → fail high (Google: do not mark up content that is not visible). A name that is not on the page, or a star rating a business gives itself → warn low. Never advise adding a rating or review that customers did not give. Covers every type, including those other audits own. |
 | SEO-SD-NONE | schema.json summary | No JSON-LD on any page → warn. Name the page types that would benefit (Article, Product, BreadcrumbList). |
 | SEO-SOCIAL-TAGS | social_tags_missing | Missing on key pages → warn low. |
+| SEO-SOCIAL-IMAGE *(added)* | integrity.json share_images | Broken, not an image, SVG, under 600x315 or over 5 MB → warn low. |
 | SEO-CONTENT-THIN | thin_pages | Judge: utility pages (contact, login, cart, legal) are fine. Thin pages meant to rank → warn, or fail when 25% or more. Never call a page thin from word count alone without reading it. |
+| SEO-CONTENT-DOORWAY *(added)* | integrity.json swapped_pages | 3 or more pages that read the same once their own title words (a city, a trade) are removed → fail high. Pass only if each page has facts of its own. SEO-CRAWL-DUPLICATES covers plain copies. |
 | SEO-CONTENT-KEYWORDS | keyword_alignment | Without keywords → `not_assessed` / `input_missing`. A keyword with no page carrying it in the title or H1 → warn. Several pages targeting it in the title → warn (possible cannibalisation). |
 
 **Schema ownership (prevents duplicates):** SEO-SD-* covers every JSON-LD type **except** FAQPage, QAPage, HowTo, LocalBusiness (and subtypes) and `speakable` (aeo-audit), and Organization/Person identity properties `sameAs`, `logo`, `founder` (geo-audit). Ignore warnings about `datePublished`, `dateModified` and `author`: those belong to GEO-FRESH-DATES and GEO-CITE-AUTHOR.

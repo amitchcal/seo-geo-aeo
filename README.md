@@ -41,6 +41,8 @@ integration API, or a customer applies a license key.
 2. The queue job (`src/trigger/audit-run.ts`) receives only the run id and calls `processRun`.
 3. `run_audit.py` crawls the site and collects evidence. Every request the scripts make goes through a
    local proxy (`src/worker/egress-proxy.ts`) that refuses private and internal addresses, per redirect hop.
+   `integrity_signals.py` checks whether the site's own claims, markup, dates and links hold up
+   (at most 20 extra requests). What the evidence behind each rule supports: `skills/shared/evidence.md`.
 4. `draft_result.py` decides the mechanical checks by fixed rules, so re-audits stay comparable.
 5. Claude reviews only the checks that need judgment, with the skill's own SKILL.md as instructions,
    and writes the plain-language texts. Guards in code: only listed checks change, "not assessed" never
