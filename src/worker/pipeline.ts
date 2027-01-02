@@ -4,8 +4,9 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { validateReport } from "@/lib/report-schema";
+import { mentionsBrand } from "@/lib/research";
 import { addUsage, costFor, emptyUsage, type TokenUsage } from "./pricing";
-import { applyEdits, assignTaskIds, draftLeftovers, ReviewError, type Reviewer, type ReviewItem } from "./reviewer";
+import { applyEdits, assignTaskIds, draftLeftovers, ReviewError, type QuestionPassages, type Reviewer, type ReviewItem } from "./reviewer";
 
 // Runs one audit with the skills' own Python pipeline:
 //   run_audit.py (crawl + signals) -> draft_result.py (fixed rules) -> model review -> finalize.py (scores, comparison, validation)
@@ -57,7 +58,7 @@ export class PipelineError extends Error {
 const SKILL_DIR: Record<SkillKey, string> = { seo: "seo-audit", aeo: "aeo-audit", geo: "geo-audit", quality: "quality-audit" };
 const SIGNALS: Record<SkillKey, string[]> = {
   seo: ["seo_signals.json", "schema.json", "robots.json", "cwv.json", "render.json"],
-  aeo: ["aeo_signals.json", "schema.json"],
+  aeo: ["question_coverage.json", "aeo_signals.json", "schema.json"],
   geo: ["geo_signals.json", "schema.json", "robots.json", "llms.json", "ua_access.json", "render.json"],
   quality: ["quality_signals.json", "cwv.json"],
 };
@@ -131,6 +132,44 @@ async function buildContext(runDir: string, skill: SkillKey): Promise<string> {
   return parts.join("\n\n").slice(0, CONTEXT_CAP);
 }
 
+const BUYER_QUESTIONS = 10;
+
+/** Last run's questions, or newly written ones. Without any, the audit still finishes and is marked partial. */
+async function buyerQuestions(runDir: string, previous: unknown, reviewer: Reviewer): Promise<{ questions: string[]; usage?: TokenUsage; model?: string }> {
+  const before = (previous as { audit?: { target?: { questions?: string[] } } } | undefined)?.audit?.target?.questions;
+  if (before?.length) return { questions: before };
+  if (!reviewer.writeQuestions) return { questions: [] };
+  const run = await readJson<{ domain: string }>(path.join(runDir, "run.json"));
+  const signals = await readJson<{ pages: { url: string; title: string | null; intro_first_60_words: string }[] }>(path.join(runDir, "signals", "aeo_signals.json"));
+  if (!run || !signals?.pages.length) return { questions: [] };
+  try {
+    const out = await reviewer.writeQuestions({
+      domain: run.domain, count: BUYER_QUESTIONS,
+      pages: signals.pages.slice(0, 40).map((p) => ({ url: p.url, title: p.title ?? "", intro: p.intro_first_60_words })),
+    });
+    const questions = [...new Set(out.questions.map((q) => q.replace(/\s+/g, " ").trim().replace(/^-+/, "")))]
+      .filter((q) => q && !mentionsBrand(q, run.domain.split(".")[0], run.domain)).slice(0, BUYER_QUESTIONS);
+    return { questions, usage: out.usage, model: out.model };
+  } catch {
+    return { questions: [] };
+  }
+}
+
+interface QuestionCoverage { judged: boolean; summary: Record<string, number>; questions: (QuestionPassages & { status: string })[] }
+
+/** Shared words are not an answer, so the reviewer reads the passages. If it can't, the finding says "matched by wording only". */
+async function judgeCoverage(coverage: QuestionCoverage, reviewer: Reviewer): Promise<{ coverage: QuestionCoverage; usage?: TokenUsage; model?: string }> {
+  if (!reviewer.judgeAnswers) return { coverage };
+  try {
+    const { statuses, usage, model } = await reviewer.judgeAnswers(coverage.questions.map(({ question, passages }) => ({ question, passages })));
+    const questions = coverage.questions.map((q, i) => ({ ...q, status: q.passages.length ? statuses[i] : "missing" }));
+    const count = (s: string) => questions.filter((q) => q.status === s).length;
+    return { usage, model, coverage: { judged: true, summary: { questions: questions.length, answered: count("answered"), partly: count("partly"), missing: count("missing") }, questions } };
+  } catch {
+    return { coverage };
+  }
+}
+
 export async function runPipeline(input: PipelineInput, deps: PipelineDeps): Promise<PipelineResult> {
   const skillsDir = deps.skillsDir ?? process.env.SKILLS_DIR ?? path.resolve(process.cwd(), "skills");
   const scripts = path.join(skillsDir, "shared", "scripts");
@@ -163,6 +202,23 @@ export async function runPipeline(input: PipelineInput, deps: PipelineDeps): Pro
     // Refusals by the egress proxy (private address) and error pages are recorded as
     // fetched by the crawler; an audit needs at least one real page from the site.
     if ((await okPages(runDir)) === 0) throw new PipelineError("site_unreachable", "no page returned a successful response");
+
+    // Buyer questions: the same ones as last time, so a repeat audit compares like with like.
+    if (input.skills.includes("aeo")) {
+      await stage("analyzing", "Checking your site against buyers' questions", 28);
+      const asked = await buyerQuestions(runDir, input.previous?.aeo, deps.reviewer);
+      if (asked.usage) { usage = addUsage(usage, asked.usage); model = asked.model ?? model; }
+      if (asked.questions.length) {
+        const cov = await runPython(python, path.join(scripts, "question_coverage.py"), ["--crawl", path.join(runDir, "crawl"), "--questions", ...asked.questions], env, 5 * 60_000, deps.signal);
+        if (cov.code === 0) {
+          const judged = await judgeCoverage(JSON.parse(cov.stdout), deps.reviewer);
+          if (judged.usage) { usage = addUsage(usage, judged.usage); model = judged.model ?? model; }
+          await writeFile(path.join(runDir, "signals", "question_coverage.json"), JSON.stringify(judged.coverage));
+        }
+        const runPath = path.join(runDir, "run.json");
+        await writeFile(runPath, JSON.stringify({ ...(await readJson<object>(runPath)), questions: asked.questions }, null, 2));
+      }
+    }
 
     // Previous results for the comparison block.
     const prevDir = path.join(work, "previous");

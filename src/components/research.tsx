@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { ResearchReport } from "@/lib/research";
+import { RUNS, visibility, type ResearchReport } from "@/lib/research";
 import { CopyButton } from "@/components/results/copy-button";
 
 const INTENT = { learn: "Learning", compare: "Comparing", buy: "Ready to buy" } as const;
@@ -28,8 +28,7 @@ export function briefText(r: ResearchReport): string {
 }
 
 export function ResearchView({ report: r, date }: { report: ResearchReport; date: string }) {
-  const named = r.prompts.filter((p) => p.brandMentioned).length;
-  const cited = r.prompts.filter((p) => p.siteCited).length;
+  const v = visibility(r);
   const unread = r.rivals.filter((x) => x.error);
   return (
     <>
@@ -37,14 +36,14 @@ export function ResearchView({ report: r, date }: { report: ResearchReport; date
         <p className="max-w-3xl">{r.summary}</p>
       </Section>
 
-      <Section title="Does the AI assistant name you?" intro="A small sample from one assistant on one day. Answers vary, so use it to compare over time, not as an exact score.">
-        <p className="font-serif text-xl">Named in {named} of {r.prompts.length} answers. Your website used as a source in {cited}.</p>
+      <Section title="Does the AI assistant name you?" intro={`${v.questions} buyer questions, each asked up to ${RUNS} times, to one assistant on one day. Your business is never named in the question. Answers vary, so compare over time rather than reading it as an exact score.`}>
+        <p className="font-serif text-xl">Named in {v.named} of {v.answers} answers. Your website used as a source in {v.cited}.</p>
         <div className="mt-4 rounded-lg border border-rule bg-surface">
           {r.prompts.map((p) => (
             <details key={p.question} className="border-t border-rule first:border-t-0">
               <summary className="flex cursor-pointer items-baseline justify-between gap-4 px-5 py-3 hover:bg-paper">
                 <span className="font-medium">{p.question}</span>
-                <span className="shrink-0 text-sm text-ink-muted">{p.brandMentioned ? "Named" : p.siteCited ? "Used as a source" : "Not named"}</span>
+                <span className="shrink-0 text-sm text-ink-muted">{p.runs ? `Named ${p.runs.named} of ${p.runs.answered}` : p.brandMentioned ? "Named" : "Not named"}</span>
               </summary>
               <div className="px-5 pb-5 text-sm">
                 <p className="whitespace-pre-wrap">{p.answer}</p>

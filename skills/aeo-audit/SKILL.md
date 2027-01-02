@@ -25,7 +25,8 @@ Answer engines pick one answer from many candidates, and Google's choice of snip
 |---|---|---|
 | Site URL | yes | ask once if missing |
 | Repo path | no | fix locations "unknown (no repo access)" |
-| Target questions, keywords or topics | no | AEO-ANSWER-COVERAGE is `not_assessed` / `input_missing` |
+| Buyer questions (`--questions`) | strongly advised | Write about 10 questions a buyer would ask before choosing, none naming the brand, and reuse the same ones in every repeat audit (`audit.target.questions`). Without them AEO-ANSWER-COVERAGE is `not_assessed` / `input_missing` and the audit is **partial** |
+| Target keywords or topics | no | none |
 | Business type: local (has premises or a service area) or not | no | inferred from address, phone and LocalBusiness markup. State the inference. |
 | Page cap / delay / output root | no | 200 / 1.0 s / `./site-audits` |
 
@@ -33,7 +34,7 @@ Answer engines pick one answer from many candidates, and Google's choice of snip
 
 `SHARED` is the `shared` folder next to this skill's folder.
 
-1. `python SHARED/scripts/run_audit.py --url <URL> --skills aeo [--repo ...] [--keywords ...] [--run-id <reuse>]`
+1. `python SHARED/scripts/run_audit.py --url <URL> --skills aeo --questions "..." "..." [--repo ...] [--keywords ...] [--run-id <reuse>]`
    **Pre-fill:** `python SHARED/scripts/draft_result.py --run-dir <run_dir> --skill aeo` writes a draft `result.json` (every check decided by fixed rules, with evidence) and `review.json` (the checks you must judge or confirm). Mechanical checks stay exactly as drafted unless the evidence is wrong; that keeps evidence methods identical between runs. Replace every `DRAFT` text: finalize.py rejects leftovers.
 
 2. Read `signals/aeo_signals.json`, `signals/schema.json`, `crawl/meta.json` and `run.json`. Open `crawl/parsed/<id>.json` (`blocks` lists headings and paragraphs in order) to read the actual answers.
@@ -57,7 +58,7 @@ Same rules as every audit skill. Pages blocked by robots.txt, behind logins or b
 |---|---|---|
 | AEO-ANSWER-QHEADINGS | pages[].question_headings on informational pages | Under 30% of informational pages use any question-style heading → warn. None at all → fail. |
 | AEO-ANSWER-DIRECT | pages[].qa[] flags, answer_start | For each question heading, the first block should answer directly in about 40-60 words. Over 60 words, filler openings, or no text block → count it. 30% or more of answers affected → fail, any → warn. Judge directness from the quoted text, not the word count alone: a 70-word block that opens with a one-sentence answer is fine. |
-| AEO-ANSWER-COVERAGE *(added)* | headings vs supplied questions or keywords | Without input → `not_assessed` / `input_missing`. Supplied questions with no page answering them → warn. List them. |
+| AEO-ANSWER-COVERAGE *(added)* | question_coverage.json: best passage per question | Without questions → `not_assessed` / `input_missing`. It starts as a wording match, so read the passages, set each question to `answered`, `partly` or `missing`, update `summary`, set `judged: true` and run draft_result.py again. A passage that shares the words but does not answer is `missing`. Under 50% answered → fail high. 50-79% → warn medium. 80-99% → warn low. All answered → pass. List the unanswered questions. |
 | AEO-SCHEMA-FAQ | schema.json FAQPage items, visible_faq_without_schema, faq_schema_without_visible_questions | Markup whose questions aren't visible on the page, or with JSON errors → fail (it misrepresents the page). Visible FAQ without markup → warn info (optional; helps parsing, no Google rich result). Valid markup that matches the page → pass. No FAQ content → `not_applicable`. |
 | AEO-SCHEMA-QAPAGE | schema.json QAPage items | Only for pages where users ask and answer one question (forums, community Q&A). Errors → fail. Such pages without markup → warn. None → `not_applicable`. Never recommend QAPage for a business FAQ. |
 | AEO-SCHEMA-HOWTO | HowTo items, pages with step headings or ordered lists | Invalid HowTo → warn. Steps written as prose instead of an ordered list → warn low. Note that HowTo rich results are retired. |

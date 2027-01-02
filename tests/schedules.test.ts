@@ -140,7 +140,7 @@ describe("summary email", () => {
     expect(m.html).not.toContain("<script>");
     expect(m.html).toContain("https://app.example.com/runs/r1");
     expect(m.html).toContain("[PLACEHOLDER: legal text to be supplied by counsel]");
-    expect(m.text).toContain("Overall score: 72/100");
+    expect(m.text).toContain("Readiness score: 72/100");
     expect(m.text).toContain("See full results: https://app.example.com/runs/r1");
   });
 

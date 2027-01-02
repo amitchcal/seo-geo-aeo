@@ -8,7 +8,12 @@ import { normalizeSiteUrl } from "@/lib/net/ssrf";
 
 export const MAX_RIVALS = 3;
 
-export interface ResearchInputs { brand: string; offer: string; market: string; rivals: string[] }
+/** The standard visibility test: this many buyer questions, each asked this many times. */
+export const QUESTIONS = 15;
+export const RUNS = 3;
+
+/** `questions` repeats an earlier test's questions, so two tests can be compared. */
+export interface ResearchInputs { brand: string; offer: string; market: string; rivals: string[]; questions?: string[] }
 
 export interface PromptResult {
   question: string;
@@ -16,6 +21,8 @@ export interface PromptResult {
   brandMentioned: boolean;
   siteCited: boolean;
   sources: { url: string; title: string }[];
+  /** Out of the times the question was answered. Missing in reports that asked once. */
+  runs?: { answered: number; named: number; cited: number };
 }
 export interface SitePages { domain: string; pages: { url: string; title: string; h1: string; words: number }[]; error?: string }
 
@@ -47,6 +54,15 @@ export interface ResearchReport extends ResearchFindings {
   domains: { domain: string; answers: number; own: boolean }[];
   own: SitePages;
   rivals: SitePages[];
+  /** Asked about the business by name: how often its own website was used as a source. */
+  byName?: { answered: number; found: number };
+}
+
+/** Counts behind the Visibility panel. Shares of answers, never ranks and never part of a score. */
+export function visibility(r: ResearchReport) {
+  const runs = r.prompts.map((p) => p.runs ?? { answered: 1, named: p.brandMentioned ? 1 : 0, cited: p.siteCited ? 1 : 0 });
+  const sum = (k: "answered" | "named" | "cited") => runs.reduce((n, x) => n + x[k], 0);
+  return { questions: runs.length, answers: sum("answered"), named: sum("named"), cited: sum("cited"), byName: r.byName ?? null };
 }
 
 export const domainOf = (url: string): string => {
@@ -87,6 +103,12 @@ export function parseResearchInputs(raw: { brand?: string; offer?: string; marke
   }
   if (rivals.length > MAX_RIVALS) return { ok: false, message: `Enter up to ${MAX_RIVALS} rival websites.` };
   return { ok: true, inputs: { ...inputs, rivals } };
+}
+
+/** Reuses the last test's questions when the business, its offer and its market are unchanged. */
+export function withEarlierQuestions(inputs: ResearchInputs, last?: ResearchReport): ResearchInputs {
+  const same = last && (["brand", "offer", "market"] as const).every((k) => plain(last.inputs[k]) === plain(inputs[k]));
+  return same && last.prompts.length >= QUESTIONS ? { ...inputs, questions: last.prompts.map((p) => p.question) } : inputs;
 }
 
 export async function startResearch(db: Rpc, o: { orgId: string; userId: string; siteId: string; inputs: ResearchInputs }) {

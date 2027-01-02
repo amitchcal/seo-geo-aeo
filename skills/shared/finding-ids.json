@@ -3,10 +3,12 @@
   "note": "Single source of truth for finding ids. Each id belongs to exactly one skill. Other skills reference it in cross_references, never as their own finding. 'added' marks checks that were not in the original brief.",
   "categories": {
     "seo-audit": {"crawl": 0.30, "onpage": 0.25, "technical": 0.25, "structured": 0.10, "content": 0.10},
-    "aeo-audit": {"answers": 0.30, "answer_schema": 0.15, "format": 0.20, "entity": 0.20, "voice_local": 0.15},
+    "aeo-audit": {"buyer_questions": 0.40, "answers": 0.18, "answer_schema": 0.09, "format": 0.12, "entity": 0.12, "voice_local": 0.09},
     "geo-audit": {"access": 0.30, "citability": 0.25, "entity": 0.20, "freshness": 0.10, "html": 0.15},
     "quality-audit": {"accessibility": 0.30, "security": 0.25, "usability": 0.25, "privacy": 0.10, "polish": 0.10}
   },
+  "share_scored": {"buyer_questions": "AEO-ANSWER-COVERAGE"},
+  "required_checks": {"aeo-audit": ["AEO-ANSWER-COVERAGE"]},
   "ids": [
     {"id": "SEO-CRAWL-ROBOTS", "skill": "seo-audit", "category": "crawl", "title": "robots.txt blocks or breaks search engine crawling", "default_severity": "critical", "method": "robots_check.googlebot_bingbot", "source": "robots_check.py (seo_bot=true), meta.robots.status"},
     {"id": "SEO-CRAWL-SITEMAP-MISSING", "skill": "seo-audit", "category": "crawl", "title": "No XML sitemap found or declared", "default_severity": "medium", "method": "crawl.sitemap_fetch", "source": "seo_signals.sitemap.fetched"},
@@ -51,7 +53,7 @@
 
     {"id": "AEO-ANSWER-QHEADINGS", "skill": "aeo-audit", "category": "answers", "title": "Informational pages lack question-style headings", "default_severity": "medium", "method": "aeo_signals.question_headings", "source": "aeo_signals.pages[].question_headings (model picks informational pages)"},
     {"id": "AEO-ANSWER-DIRECT", "skill": "aeo-audit", "category": "answers", "title": "Questions not answered directly in the first 40-60 words", "default_severity": "medium", "method": "aeo_signals.answer_length+model.review", "source": "aeo_signals.pages[].qa[].flags"},
-    {"id": "AEO-ANSWER-COVERAGE", "skill": "aeo-audit", "category": "answers", "title": "Common questions for the target topics are not answered on the site", "default_severity": "low", "method": "model.review_vs_keywords", "source": "model review of headings vs supplied keywords (not_assessed: input_missing without keywords)", "added": true},
+    {"id": "AEO-ANSWER-COVERAGE", "skill": "aeo-audit", "category": "buyer_questions", "title": "Questions buyers ask are not answered on the site", "default_severity": "medium", "method": "question_coverage+model.review", "source": "question_coverage.questions[] (not_assessed: input_missing without buyer questions; the audit is then partial)", "added": true},
     {"id": "AEO-SCHEMA-FAQ", "skill": "aeo-audit", "category": "answer_schema", "title": "FAQPage markup missing, invalid or not matching visible Q&A", "default_severity": "low", "method": "schema_check.faq+aeo_signals", "source": "schema_check FAQPage issues, aeo_signals.visible_faq_without_schema / faq_schema_without_visible_questions"},
     {"id": "AEO-SCHEMA-QAPAGE", "skill": "aeo-audit", "category": "answer_schema", "title": "QAPage markup missing or invalid on single-question pages", "default_severity": "low", "method": "schema_check.qapage", "source": "schema_check QAPage issues (not_applicable when no Q&A/forum pages)"},
     {"id": "AEO-SCHEMA-HOWTO", "skill": "aeo-audit", "category": "answer_schema", "title": "Step-by-step pages without valid HowTo markup or ordered steps", "default_severity": "info", "method": "schema_check.howto+html.ol", "source": "schema_check HowTo issues, pages with step headings"},

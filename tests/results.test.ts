@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  categoryLabel, changeSummary, deduction, groupFindings, overallScore, progressState, scoreBand, topPriorities,
+  categoryLabel, changeSummary, coverageNote, coverageOf, deduction, isPartial, groupFindings, overallScore, progressState, scoreBand, topPriorities,
   type Finding, type Report, type SkillName,
 } from "@/lib/results";
 
@@ -22,6 +22,16 @@ describe("scores", () => {
   it("averages only the audits that produced a score", () => {
     expect(overallScore([report("seo-audit", 80, []), report("aeo-audit", 61, []), report("geo-audit", null, [])])).toBe(70.5);
     expect(overallScore([report("seo-audit", null, [])])).toBeNull();
+  });
+
+  it("marks an audit partial when buyers' questions were never checked, and does not count checks that don't apply", () => {
+    const na = (id: string, code: string) => f(id, { status: "not_assessed", severity: "none", not_assessed_reason: { code, detail: "" } });
+    const pass = f("P", { status: "pass", severity: "none" });
+    const aeo = report("aeo-audit", 100, [pass, na("AEO-ANSWER-COVERAGE", "input_missing"), na("AEO-SCHEMA-HOWTO", "not_applicable")]);
+    expect(coverageOf(aeo)).toEqual({ checks_run: 1, checks_applicable: 2, partial: true, missing_required: ["AEO-ANSWER-COVERAGE"], not_run: ["AEO-ANSWER-COVERAGE"] });
+    expect(coverageNote(aeo)).toMatch(/^Partial: 1 of 2 checks did not run, including/);
+    expect(isPartial([report("seo-audit", 90, [pass]), aeo])).toBe(true);
+    expect(coverageNote(report("seo-audit", 90, [pass, na("X", "not_applicable")]))).toBeNull();
   });
 
   it("puts a plain word on each score", () => {

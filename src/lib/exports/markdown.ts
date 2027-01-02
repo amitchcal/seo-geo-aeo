@@ -1,4 +1,4 @@
-import { categoryLabel, NOT_ASSESSED_LABEL, SEVERITY_LABEL, SKILL_ORDER, type Finding, type Report, type SkillName } from "@/lib/results";
+import { categoryLabel, coverageNote, NOT_ASSESSED_LABEL, SEVERITY_LABEL, SKILL_ORDER, type Finding, type Report, type SkillName } from "@/lib/results";
 
 // report.md and FIXPLAN.md, built from stored results with the layout of the skills'
 // shared/report-template.md and shared/fix-plan-template.md. Text comes only from the
@@ -53,11 +53,11 @@ export function reportMarkdown(report: Report, ctx: ExportContext): string {
   out.push(`| Site | ${cell(ctx.siteUrl)} |`);
   out.push(`| Run | ${r.audit.run_id} · ${day(date)} |`);
   out.push(`| Score | **${r.score.overall === null ? "Not enough data" : r.score.overall.toFixed(1)} / 100**${change} |`);
-  out.push(`| Checks assessed | ${assessed} of ${total} (${total ? Math.round((assessed / total) * 100) : 0}%) |`);
+  out.push(`| Checks assessed | ${assessed} of ${total} (${total ? Math.round((assessed / total) * 100) : 0}%)${coverageNote(r) ? `. ${coverageNote(r)}` : ""} |`);
   out.push(`| Pages crawled | ${r.audit.crawl.pages_fetched} (cap ${r.audit.crawl.max_pages ?? "–"}, ${r.audit.crawl.delay_s ?? 1} s delay, robots.txt respected) |`);
   out.push(`| Repo reviewed | ${cell(r.audit.target?.repo) || "Not supplied"} |`, "");
 
-  out.push("## Summary", "", cell(r.summary.headline), "");
+  out.push("## Summary", "", cell(r.summary.headline), "", "This score measures readiness: how well the pages are prepared. It does not show whether AI assistants name or cite the business.", "");
   out.push("| Severity | Count |", "|---|---|");
   out.push(`| Critical | ${c.critical} |`, `| High | ${c.high} |`, `| Medium | ${c.medium} |`, `| Low | ${c.low} |`, `| Info | ${c.info} |`, `| Passed | ${c.pass} |`, `| Not assessed | ${c.not_assessed} |`, "");
 

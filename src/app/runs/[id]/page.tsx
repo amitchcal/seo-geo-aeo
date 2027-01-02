@@ -5,6 +5,8 @@ import { requireWorkspace } from "@/lib/workspace";
 import { supabaseServer } from "@/lib/supabase/server";
 import { AppHeader, LinkButton, Notice } from "@/components/ui";
 import { RunProgress } from "@/components/results/progress";
+import { VisibilityPanel } from "@/components/results/visibility";
+import type { ResearchReport } from "@/lib/research";
 import { ResultsOverview } from "@/components/results/overview";
 import { TopPriorities } from "@/components/results/priorities";
 import { FindingsByAudit } from "@/components/results/findings";
@@ -83,7 +85,10 @@ export default async function RunPage({ params, searchParams }: {
     .map((r) => r.report as Report)
     .sort((a, b) => SKILL_ORDER.indexOf(a.audit.skill) - SKILL_ORDER.indexOf(b.audit.skill));
   if (reports.length === 0) notFound();
-  const ent = await getEntitlement(adminRpc(), workspace.id);
+  const [ent, { data: tested }] = await Promise.all([
+    getEntitlement(adminRpc(), workspace.id),
+    supabase.from("research_reports").select("report, created_at").eq("site_id", run.site_id).eq("status", "done").order("created_at", { ascending: false }).limit(1).maybeSingle(),
+  ]);
 
   // Before/after: only when this run has a finished baseline with comparable results.
   let changes: { details: ComparisonDetail[]; label: string; date: string } | null = null;
@@ -101,6 +106,7 @@ export default async function RunPage({ params, searchParams }: {
       <main className="mx-auto max-w-5xl px-6 py-10">
         {header}
         <ResultsOverview reports={reports} />
+        <VisibilityPanel report={(tested?.report as ResearchReport | undefined) ?? null} date={tested ? longDate(tested.created_at) : null} siteId={run.site_id} />
         {changes && <WhatChanged details={changes.details} previousLabel={changes.label} previousDate={changes.date} />}
         <TopPriorities items={topPriorities(reports)} />
         <Downloads runId={run.id} reports={reports} exportsAllowed={ent.exports && ent.mode !== "none"} />

@@ -23,6 +23,7 @@ import re
 import sys
 import urllib.parse
 from collections import Counter
+from difflib import SequenceMatcher
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import auditlib as A  # noqa: E402
@@ -63,6 +64,16 @@ def walk(x):
             yield from walk(v)
 
 
+LEGAL = re.compile(r"\b(private limited|pvt\.?,? ltd\.?|limited|ltd\.?|llp|llc|inc\.?|gmbh)\s*$", re.I)
+
+
+def looks_like_brand(text: str, name: str) -> bool:
+    a, b = (re.sub(r"[\W_]+", "", x.lower()) for x in (text, name))
+    if min(len(a), len(b)) < 3:
+        return a == b
+    return (min(len(a), len(b)) / max(len(a), len(b)) > 0.4 and (a in b or b in a)) or SequenceMatcher(None, a, b).ratio() >= 0.75
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--crawl", required=True)
@@ -73,7 +84,7 @@ def main():
     host = urllib.parse.urlsplit(start).netloc.removeprefix("www.")
     sm_urls = json.load(open(os.path.join(C, "sitemap_urls.json"), encoding="utf-8")) if os.path.exists(os.path.join(C, "sitemap_urls.json")) else {}
     today = dt.date.today()
-    pages_out, brand_variants, same_as, org_names = [], Counter(), set(), Counter()
+    pages_out, brand_variants, title_suffixes, same_as, org_names = [], Counter(), Counter(), set(), Counter()
     for p in A.load_jsonl(os.path.join(C, "pages.jsonl")):
         if p["status"] != 200 or "html" not in (p.get("content_type") or "") or p.get("wall") or p["redirect_chain"]:
             continue  # redirected URLs are analysed once, at their final URL
@@ -126,7 +137,7 @@ def main():
         t = p.get("title") or ""
         parts = re.split(r"\s[|\-–—:·]\s", t)
         if len(parts) > 1:
-            brand_variants[parts[-1].strip()] += 1
+            title_suffixes[parts[-1].strip()] += 1
         for sn in d["meta_props"].get("og:site_name", []):
             brand_variants["og:site_name=" + sn.strip()] += 1
         sem = d.get("semantic_tags", {})
@@ -158,14 +169,24 @@ def main():
         "high_vague_claim_pages": [{"url": x["url"], "vague": x["vague_claims"], "examples": x["vague_claim_examples"]}
                                    for x in pages_out if x["words_per_vague_claim"] and x["words_per_vague_claim"] < 150][:30],
     }
+    # a title suffix is a brand spelling only when it resembles the domain or a declared name;
+    # otherwise it is the page's topic ("AccelSmith | Automation consulting")
+    known = [host.split(".")[0]] + list(org_names) + [k.removeprefix("og:site_name=") for k in brand_variants]
+    for t, n in title_suffixes.items():
+        if any(looks_like_brand(t, k) for k in known):
+            brand_variants[t] += n
+    # spellings of this site's own name; a parent company or sister brand in the markup is another name, not a variant
+    seen = {LEGAL.sub("", k.removeprefix("og:site_name=")).strip(" ,.") for k in [*brand_variants, *org_names]}
+    own = sorted(x for x in seen if looks_like_brand(x, host.split(".")[0]))
     entity = {
+        "brand_spellings": own or sorted(seen),
         "site_host": host,
         "title_brand_suffixes_and_site_names": dict(brand_variants.most_common(15)),
         "organization_schema_names": dict(org_names),
         "sameAs": sa_list,
         "sameAs_authoritative": [s for s in sa_list if any(a in s for a in AUTH_DOMAINS)],
-        "has_about_page": any(re.search(r"/(about|about-us|company|who-we-are)(/|$)", x["url"]) for x in pages_out),
-        "has_contact_page": any(re.search(r"/(contact|contact-us)(/|$)", x["url"]) for x in pages_out),
+        "has_about_page": any(re.search(r"/(about|about-us|company|who-we-are)(\.\w{2,5})?(/|\?|$)", x["url"]) for x in pages_out),
+        "has_contact_page": any(re.search(r"/(contact|contact-us)(\.\w{2,5})?(/|\?|$)", x["url"]) for x in pages_out),
     }
     print(json.dumps({"summary": summary, "entity": entity, "pages": pages_out}, indent=2, ensure_ascii=False))
 

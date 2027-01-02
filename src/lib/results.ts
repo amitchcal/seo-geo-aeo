@@ -20,9 +20,12 @@ export interface Finding {
   fix?: { task_id?: string; files?: string[]; effort?: "S" | "M" | "L"; risky?: boolean };
 }
 
+/** How much of an audit ran, as finalize.py wrote it (scoring.md v1.1). */
+export interface Coverage { checks_run: number; checks_applicable: number; partial: boolean; missing_required: string[]; not_run: string[] }
+
 export interface Report {
   audit: { skill: SkillName; run_id: string; crawl: { pages_fetched: number } };
-  score: { overall: number | null; categories: { category: string; score: number | null }[] };
+  score: { overall: number | null; method?: string; categories: { category: string; score: number | null }[]; coverage?: Coverage };
   summary: { headline: string; counts: Record<"critical" | "high" | "medium" | "low" | "info" | "pass" | "not_assessed", number> };
   findings: Finding[];
   comparison: null | {
@@ -51,6 +54,32 @@ export function scoreBand(score: number | null): { label: string; tone: "good" |
   if (score >= 80) return { label: "Strong", tone: "good" };
   if (score >= 50) return { label: "Needs work", tone: "fair" };
   return { label: "Weak", tone: "poor" };
+}
+
+// Same list as required_checks in finding-ids.json, for reports saved before v1.1.
+const REQUIRED: Partial<Record<SkillName, string[]>> = { "aeo-audit": ["AEO-ANSWER-COVERAGE"] };
+
+/** How much of an audit ran. Older reports are worked out from their findings by the same rule. */
+export function coverageOf(r: Report): Coverage {
+  if (r.score.coverage) return r.score.coverage;
+  const skipped = r.findings.filter((f) => f.status === "not_assessed");
+  const not_run = skipped.filter((f) => f.not_assessed_reason?.code !== "not_applicable").map((f) => f.id);
+  const checks_run = r.findings.length - skipped.length;
+  const checks_applicable = checks_run + not_run.length;
+  const missing_required = (REQUIRED[r.audit.skill] ?? []).filter((id) => not_run.includes(id));
+  return { checks_run, checks_applicable, missing_required, not_run, partial: missing_required.length > 0 || checks_run < 0.6 * checks_applicable };
+}
+
+/** True when any audit behind an overall score is partial, so the score must say so. */
+export const isPartial = (reports: Report[]): boolean => reports.some((r) => coverageOf(r).partial);
+
+/** "Partial: 3 of 14 checks did not run", or null when every applicable check ran. */
+export function coverageNote(r: Report): string | null {
+  const c = coverageOf(r);
+  if (!c.not_run.length) return null;
+  const n = `${c.not_run.length} of ${c.checks_applicable} checks did not run`;
+  if (!c.partial) return n;
+  return `Partial: ${n}${c.missing_required.includes("AEO-ANSWER-COVERAGE") ? ", including whether your site answers buyers' questions" : ""}`;
 }
 
 /** Overall = plain average of the audits that produced a score. */
@@ -100,7 +129,7 @@ export function groupFindings(report: Report): FindingGroup[] {
 const CATEGORY_LABELS: Record<string, string> = {
   crawl: "Crawling and indexing", onpage: "Page titles and tags", technical: "Technical health",
   structured: "Structured data", content: "Content quality",
-  answers: "Direct answers", answer_schema: "Answer markup", format: "Answer formatting",
+  buyer_questions: "Buyers' questions answered", answers: "Direct answers", answer_schema: "Answer markup", format: "Answer formatting",
   entity: "Business identity", voice_local: "Voice and local search",
   access: "AI assistant access", citability: "Easy to quote", freshness: "Freshness", html: "Readable without scripts",
   accessibility: "Accessibility", security: "Security basics", usability: "Ease of use", privacy: "Privacy", polish: "Finishing touches",
@@ -142,7 +171,7 @@ export const NOT_ASSESSED_LABEL: Record<string, string> = {
   no_repo_access: "Needs access to your code repository.",
   tool_unavailable: "A measuring tool was unavailable during this run.",
   api_quota: "An external measuring service was over its limit.",
-  input_missing: "Needs information you haven't given yet (for example, target keywords).",
+  input_missing: "Needs information you haven't given yet (for example, questions your buyers ask).",
   not_applicable: "Doesn't apply to this site.",
   page_cap_reached: "Beyond the number of pages your plan reads.",
 };

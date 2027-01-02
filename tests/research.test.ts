@@ -3,7 +3,7 @@ import { days, newWorkspace, pool, rpc, setPlan } from "./helpers/db";
 import { startFixtureSite } from "./helpers/fixture-site";
 import { addSite } from "@/lib/sites";
 import { isBlockedAddress } from "@/lib/net/ssrf";
-import { citedDomains, mentionsBrand, parseResearchInputs, startResearch, type ResearchInputs, type ResearchReport } from "@/lib/research";
+import { citedDomains, mentionsBrand, parseResearchInputs, startResearch, visibility, withEarlierQuestions, type ResearchInputs, type ResearchReport } from "@/lib/research";
 import { processResearch, ResearchError, type Assistant } from "@/worker/research";
 import { searchTeam } from "@/lib/team";
 
@@ -57,13 +57,15 @@ describe("market research", () => {
     expect(r.prompts.map((p) => p.question)).toEqual(["Who designs websites in Kolkata?", "How do I choose a web designer?"]); // brand question dropped
     expect(r.prompts[0]).toMatchObject({ brandMentioned: true, siteCited: true });
     expect(r.prompts[1]).toMatchObject({ brandMentioned: false, siteCited: false });
+    expect(r.prompts[0].runs).toEqual({ answered: 3, named: 3, cited: 3 });
+    expect(visibility(r)).toEqual({ questions: 2, answers: 6, named: 3, cited: 3, byName: { answered: 3, found: 0 } });
     expect(r.domains[0]).toEqual({ domain: "list.example", answers: 2, own: false });
     expect(r.gaps).toHaveLength(1);
     expect(r.gaps[0].rival_urls).toHaveLength(1);
     expect(r.brief.internal_links).toHaveLength(1);
     expect(r.rivals[1]).toMatchObject({ domain: "hidden.example", pages: [], error: expect.any(String) }); // private address refused
     expect(await processResearch(rpc, id, deps(assistant()))).toEqual({ status: "skipped" });
-    expect(searchTeam(null, r).find((m) => m.name === "AI watcher")!.note).toContain("Named in 1 of 2");
+    expect(searchTeam(null, r).find((m) => m.name === "AI watcher")!.note).toContain("Named in 3 of 6");
   }, 60_000);
 
   it("allows one report at a time, and records a failure with what it cost", async () => {
@@ -73,6 +75,19 @@ describe("market research", () => {
     expect(res).toMatchObject({ status: "failed", code: "assistant_failed" });
     expect(await row(id)).toMatchObject({ status: "failed", error_code: "assistant_failed", usd_cost: "0.4200" });
     expect(await start()).toMatchObject({ ok: true });
+  }, 60_000);
+
+  it("repeats earlier questions, leaves lost answers out of the count and fails when too many are lost", async () => {
+    const { id } = await newResearch();
+    await pool.query("update research_reports set inputs = inputs || $2 where id = $1", [id, { questions: ["Kept question?"] }]);
+    let n = 0;
+    const flaky = assistant({ plan: async () => { throw new Error("must not plan again"); }, ask: async (q) => { if (q.startsWith("Kept") && n++ === 0) throw new ResearchError("assistant_failed", "x"); return { answer: "None.", sources: [] }; } });
+    expect(await processResearch(rpc, id, deps(flaky))).toEqual({ status: "done" });
+    const r = (await row(id)).report as ResearchReport;
+    expect(r.prompts.map((p) => [p.question, p.runs])).toEqual([["Kept question?", { answered: 2, named: 0, cited: 0 }]]);
+    const full = { ...r, prompts: Array.from({ length: 15 }, (_, i) => ({ ...r.prompts[0], question: `Q${i}` })) };
+    expect(withEarlierQuestions(inputs, full).questions).toHaveLength(15);
+    expect(withEarlierQuestions({ ...inputs, market: "Delhi" }, full).questions).toBeUndefined();
   }, 60_000);
 
   it("stops at ten reports a day", async () => {

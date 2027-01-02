@@ -3,7 +3,7 @@
 
 Usage:
   python run_audit.py --url https://example.com --skills seo aeo geo \
-      [--repo /path/to/repo] [--keywords "kw1" "kw2"] [--max-pages 200] [--delay 1.0] \
+      [--repo /path/to/repo] [--keywords "kw1" "kw2"] [--questions "How much does X cost?" ...] [--max-pages 200] [--delay 1.0] \
       [--out-root ./site-audits] [--run-id run-004] [--skip-network-extras]
 
 Creates (or reuses, with --run-id) <out-root>/history/<domain>/run-NNN/ containing
@@ -14,7 +14,7 @@ and prints the paths each skill needs, including the previous result.json to com
 
 Helper scripts per skill:
   seo: seo_signals, schema_check, robots_check, psi_check (needs PSI_API_KEY for reliable quota), render_check (optional)
-  aeo: aeo_signals, schema_check
+  aeo: aeo_signals, schema_check, question_coverage (needs --questions)
   geo: geo_signals, schema_check, robots_check, llms_txt_check, ua_access_check, render_check (optional)
   quality: quality_signals, psi_check (accessibility category, needs PSI_API_KEY)
   any: repo_scan when --repo is given
@@ -74,6 +74,7 @@ def main():
     ap.add_argument("--skills", nargs="+", choices=["seo", "aeo", "geo", "quality"], required=True)
     ap.add_argument("--repo")
     ap.add_argument("--keywords", nargs="*", default=[])
+    ap.add_argument("--questions", nargs="*", default=[], help="questions buyers ask; without them the AEO audit is partial")
     ap.add_argument("--max-pages", type=int, default=200)
     ap.add_argument("--delay", type=float, default=1.0)
     ap.add_argument("--out-root", default="./site-audits")
@@ -94,7 +95,7 @@ def main():
     os.makedirs(sig, exist_ok=True)
     meta_path = os.path.join(rd, "run.json")
     meta = json.load(open(meta_path, encoding="utf-8")) if os.path.exists(meta_path) else {
-        "run_id": run_id, "url": url, "domain": domain, "repo": a.repo, "keywords": a.keywords,
+        "run_id": run_id, "url": url, "domain": domain, "repo": a.repo, "keywords": a.keywords, "questions": a.questions,
         "max_pages": a.max_pages, "delay_s": a.delay, "started_at": dt.datetime.now(dt.timezone.utc).isoformat(),
         "skills": [], "helpers": {}}
     meta["skills"] = sorted(set(meta["skills"]) | set(a.skills))
@@ -122,6 +123,9 @@ def main():
         need("robots.json", "robots_check.py", ["--crawl", crawl])
     if "aeo" in a.skills:
         need("aeo_signals.json", "aeo_signals.py", ["--crawl", crawl])
+        if a.questions:
+            meta["questions"] = a.questions
+            need("question_coverage.json", "question_coverage.py", ["--crawl", crawl, "--questions", *a.questions])
     if "geo" in a.skills:
         need("geo_signals.json", "geo_signals.py", ["--crawl", crawl])
         need("robots.json", "robots_check.py", ["--crawl", crawl])
@@ -132,7 +136,8 @@ def main():
     pages = [json.loads(x) for x in open(os.path.join(crawl, "pages.jsonl"), encoding="utf-8") if x.strip()]
     ok = [p for p in pages if p["status"] == 200 and "html" in (p.get("content_type") or "") and not p.get("wall") and not p["redirect_chain"]]
     inl = json.load(open(os.path.join(crawl, "inlinks.json"), encoding="utf-8")) if os.path.exists(os.path.join(crawl, "inlinks.json")) else {}
-    ok.sort(key=lambda p: (p["url"].rstrip("/") != url.rstrip("/"), -len(inl.get(p["url"], []))))
+    home = json.load(open(os.path.join(crawl, "meta.json"), encoding="utf-8")).get("start_url") or url
+    ok.sort(key=lambda p: (p["url"].rstrip("/") != home.rstrip("/"), -len(inl.get(p["url"], []))))
     sample = [p["url"] for p in ok[:5]]
     meta["sample_urls"] = sample
     if not a.skip_network_extras and sample:

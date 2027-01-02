@@ -50,7 +50,16 @@ export interface ReviewResponse {
   model: string;
 }
 
+export const BuyerQuestions = z.object({ questions: z.array(z.string()) });
+export const AnswerStatus = z.enum(["answered", "partly", "missing"]);
+export const AnswerJudgements = z.object({ judgements: z.array(z.object({ number: z.number(), status: AnswerStatus })) });
+export interface QuestionPassages { question: string; passages: { url: string; heading: string; text: string }[] }
+
 export interface Reviewer {
+  /** Questions buyers would ask before choosing a business like this one, for the answer-coverage check. */
+  writeQuestions?(o: { domain: string; pages: { url: string; title: string; intro: string }[]; count: number }): Promise<{ questions: string[]; usage: TokenUsage; model: string }>;
+  /** Reads the closest passages for each question and says whether they answer it. One status per question, in order. */
+  judgeAnswers?(questions: QuestionPassages[]): Promise<{ statuses: z.infer<typeof AnswerStatus>[]; usage: TokenUsage; model: string }>;
   review(req: ReviewRequest): Promise<ReviewResponse>;
 }
 

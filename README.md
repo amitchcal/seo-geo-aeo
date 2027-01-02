@@ -54,7 +54,7 @@ Skills are vendored in `./skills` by `scripts/sync-skills.sh` (versions in `skil
 
 ## Market research
 
-- `/sites/<id>/research`: business name, offer, market and up to 3 rival sites. The Trigger.dev task `research-run` reads the own site and the rivals through the same egress proxy, asks Claude (with web search) up to 5 customer questions, then writes gaps, ideas and one page brief.
+- `/sites/<id>/research`: business name, offer, market and up to 3 rival sites. The Trigger.dev task `research-run` reads the own site and the rivals through the same egress proxy, asks Claude (with web search) 15 buyer questions three times each (plus one by name), counts how often the business is named or used as a source, then writes gaps, ideas and one page brief.
 - Code, not the model, decides whether the business was named or its site cited, and drops any address that wasn't crawled.
 - It measures Claude's answers only, not ChatGPT, Gemini or Copilot. Ideas are judgements, not search volumes.
 - Limits: 10 reports a day per workspace, one at a time per site. One attempt, so a failure is not paid for twice.

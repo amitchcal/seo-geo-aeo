@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Rpc } from "@/lib/db/rpc";
-import { citedDomains, domainOf, mentionsBrand, type PromptResult, type ResearchFindings, type ResearchInputs, type ResearchReport, type SitePages } from "@/lib/research";
+import { citedDomains, domainOf, mentionsBrand, QUESTIONS, RUNS, type PromptResult, type ResearchFindings, type ResearchInputs, type ResearchReport, type SitePages } from "@/lib/research";
 import { startEgressProxy, type EgressProxyOptions } from "./egress-proxy";
 import { runPython, scriptEnvironment } from "./pipeline";
 
@@ -10,7 +10,7 @@ import { runPython, scriptEnvironment } from "./pipeline";
 // ask, then turn both into gaps, ideas and a brief. Whether the brand was named or cited is
 // decided by code from the assistant's own answer, never by asking a model to judge it.
 
-export const QUESTIONS = 5;
+const PARALLEL = 5; // answers fetched side by side, to stay inside the assistant's rate limit
 const OWN_PAGES = 25;
 const RIVAL_PAGES = 15;
 
@@ -48,6 +48,16 @@ async function readSite(url: string, max: number, proxyUrl: string, deps: Resear
   }
 }
 
+/** Runs `fn` over the list, at most `size` at a time, keeping the order. */
+async function pooled<T, R>(list: T[], size: number, fn: (x: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(list.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(size, list.length) }, async () => {
+    while (next < list.length) { const i = next++; out[i] = await fn(list[i]); }
+  }));
+  return out;
+}
+
 export async function runResearch(siteUrl: string, inputs: ResearchInputs, deps: ResearchDeps): Promise<ResearchReport> {
   const proxy = await startEgressProxy(deps.proxyOptions);
   let own: SitePages, rivals: SitePages[];
@@ -59,15 +69,35 @@ export async function runResearch(siteUrl: string, inputs: ResearchInputs, deps:
   }
   if (!own.pages.length) throw new ResearchError("site_unreachable", "no readable page");
 
-  const planned = await deps.assistant.plan({ inputs, own, count: QUESTIONS });
+  const planned = inputs.questions?.length ? inputs.questions : await deps.assistant.plan({ inputs, own, count: QUESTIONS });
   // A question that names the brand would always "find" it, so it can't measure visibility.
   const questions = [...new Set(planned.map((q) => q.trim()).filter((q) => q && !mentionsBrand(q, inputs.brand, own.domain)))].slice(0, QUESTIONS);
   if (!questions.length) throw new ResearchError("assistant_failed", "no usable questions");
 
-  const prompts = await Promise.all(questions.map(async (question): Promise<PromptResult> => {
-    const { answer, sources } = await deps.assistant.ask(question, inputs.market);
-    return { question, answer, sources, brandMentioned: mentionsBrand(answer, inputs.brand, own.domain), siteCited: sources.some((s) => domainOf(s.url) === own.domain) };
-  }));
+  // Answers change from one time to the next, so each question is asked several times.
+  const nameQuestion = `What is ${inputs.brand} and what does it offer?`;
+  const asks = [...questions, nameQuestion].flatMap((q) => Array.from({ length: RUNS }, () => q));
+  const answers = await pooled(asks, PARALLEL, async (question) => {
+    try {
+      const { answer, sources } = await deps.assistant.ask(question, inputs.market);
+      return { question, answer, sources, named: mentionsBrand(answer, inputs.brand, own.domain), cited: sources.some((s) => domainOf(s.url) === own.domain) };
+    } catch (e) {
+      if (e instanceof ResearchError) return null; // one lost answer is left out, not counted as "not named"
+      throw e;
+    }
+  });
+  const got = answers.filter((x) => x !== null);
+  const prompts = questions.flatMap((question): PromptResult[] => {
+    const mine = got.filter((x) => x.question === question);
+    if (!mine.length) return [];
+    const shown = mine.find((x) => x.named) ?? mine.find((x) => x.cited) ?? mine[0];
+    const named = mine.filter((x) => x.named).length, cited = mine.filter((x) => x.cited).length;
+    const sources = [...new Map(mine.flatMap((x) => x.sources).map((x) => [x.url, x])).values()];
+    return [{ question, answer: shown.answer, sources, brandMentioned: named > 0, siteCited: cited > 0, runs: { answered: mine.length, named, cited } }];
+  });
+  // Too few answers would give a share that means nothing.
+  if (prompts.reduce((n, p) => n + p.runs!.answered, 0) < (questions.length * RUNS * 2) / 3) throw new ResearchError("assistant_failed", "too many questions went unanswered");
+  const about = got.filter((x) => x.question === nameQuestion);
 
   const found = await deps.assistant.findings({ inputs, own, rivals, prompts });
   // Links in the report may only point at pages we actually read.
@@ -78,6 +108,7 @@ export async function runResearch(siteUrl: string, inputs: ResearchInputs, deps:
     gaps: found.gaps.map((g) => ({ ...g, rival_urls: g.rival_urls.filter((u) => rivalUrls.has(u)) })).filter((g) => g.rival_urls.length),
     brief: { ...found.brief, internal_links: found.brief.internal_links.filter((u) => ownUrls.has(u)) },
     version: 1, inputs, assistant: deps.assistant.name, prompts, domains: citedDomains(prompts, own.domain), own, rivals,
+    ...(about.length && { byName: { answered: about.length, found: about.filter((x) => x.cited).length } }),
   };
 }
 

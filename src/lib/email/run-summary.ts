@@ -1,5 +1,5 @@
 import { SKILL_INFO } from "@/lib/runs";
-import { comparisonDetail, overallScore, scoreBand, SKILL_ORDER, topPriorities, type Report } from "@/lib/results";
+import { comparisonDetail, coverageOf, isPartial, overallScore, scoreBand, SKILL_ORDER, topPriorities, type Report } from "@/lib/results";
 import { runFailureMessage } from "@/lib/run-messages";
 
 // The summary email after a scheduled audit. Plain layout that survives every mail client:
@@ -47,11 +47,13 @@ export function runSummaryEmail(reports: Report[], previous: Report[], ctx: Summ
   const fixed = details.reduce((n, d) => n + d.fixed.length, 0);
   const added = details.reduce((n, d) => n + d.added.length, 0);
   const prevOverall = previous.length ? overallScore(previous) : null;
-  const change = overall !== null && prevOverall !== null ? overall - prevOverall : null;
+  // Scores from different scoring methods are not a change in the site.
+  const sameMethod = ordered.every((r) => !prev.has(r.audit.skill) || prev.get(r.audit.skill)!.score.method === r.score.method);
+  const change = sameMethod && overall !== null && prevOverall !== null ? overall - prevOverall : null;
   const top = topPriorities(ordered, 3);
   const link = `${ctx.appUrl}/runs/${ctx.runId}`;
 
-  const scoreText = overall === null ? "not enough data" : `${Math.round(overall)}/100`;
+  const scoreText = overall === null ? "not enough data" : `${Math.round(overall)}/100${isPartial(ordered) ? " (partial)" : ""}`;
   const subject = `${ctx.siteLabel}: score ${overall === null ? "n/a" : Math.round(overall)}${change !== null && Math.round(change) !== 0 ? ` (${signed(change)})` : ""}${details.length ? `, ${fixed} fixed, ${added} new` : ""}`;
   const preheader = details.length ? `Since your last audit: ${fixed} fixed, ${added} new.` : "Your first scheduled audit is ready.";
 
@@ -68,8 +70,8 @@ export function runSummaryEmail(reports: Report[], previous: Report[], ctx: Summ
     : "";
 
   const html = shell(ctx, preheader, `
-<tr><td style="padding:16px 28px 4px"><div style="font-size:13px;color:${C.muted}">Overall score</div>
-<div style="font-family:Georgia,'Times New Roman',serif;font-size:40px;line-height:1.1">${overall === null ? "–" : Math.round(overall)}<span style="font-family:Helvetica,Arial,sans-serif;font-size:15px;color:${C.muted}"> / 100 · ${esc(scoreBand(overall).label)}</span></div>
+<tr><td style="padding:16px 28px 4px"><div style="font-size:13px;color:${C.muted}">Readiness score</div>
+<div style="font-family:Georgia,'Times New Roman',serif;font-size:40px;line-height:1.1">${overall === null ? "–" : Math.round(overall)}<span style="font-family:Helvetica,Arial,sans-serif;font-size:15px;color:${C.muted}"> / 100 · ${esc(scoreBand(overall).label)}${isPartial(ordered) ? " · Partial" : ""}</span></div>
 ${details.length ? `<div style="font-size:14px;margin-top:6px">Since your last audit: <strong>${fixed}</strong> fixed, <strong style="${added ? `color:${C.critical}` : ""}">${added}</strong> new${change !== null ? `, score ${signed(change)}` : ""}.</div>` : ""}</td></tr>
 <tr><td style="padding:12px 28px 4px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">${rows}</table></td></tr>
 ${pri}
@@ -78,10 +80,10 @@ ${button(link, "See full results")}`);
   const text = [
     `${ctx.cadence === "weekly" ? "Weekly" : "Monthly"} audit for ${ctx.siteLabel} (${ctx.siteUrl})`,
     "",
-    `Overall score: ${scoreText}`,
+    `Readiness score: ${scoreText}`,
     details.length ? `Since your last audit: ${fixed} fixed, ${added} new${change !== null ? `, score ${signed(change)}` : ""}.` : "",
     "",
-    ...ordered.map((r) => `${SKILL_INFO[r.audit.skill].short}: ${r.score.overall === null ? "not enough data" : Math.round(r.score.overall)}`),
+    ...ordered.map((r) => `${SKILL_INFO[r.audit.skill].short}: ${r.score.overall === null ? "not enough data" : Math.round(r.score.overall)}${coverageOf(r).partial ? " (partial)" : ""}`),
     ...(top.length ? ["", "Fix these first:", ...top.map((p, i) => `${i + 1}. ${p.title}`)] : []),
     "",
     `See full results: ${link}`,
