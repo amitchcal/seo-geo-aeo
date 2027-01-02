@@ -15,6 +15,8 @@ import { adminRpc } from "@/lib/supabase/admin";
 import { getEntitlement } from "@/lib/licensing/entitlements";
 import { comparisonDetail, SKILL_ORDER, topPriorities, type ComparisonDetail, type Report } from "@/lib/results";
 import { WhatChanged } from "@/components/results/what-changed";
+import { applyMarks, MARK_COLUMNS, type StoredMark } from "@/lib/marks";
+import { PageViews } from "@/components/results/page-views";
 import { runFailureMessage } from "@/lib/run-messages";
 
 export const metadata: Metadata = { title: "Audit results" };
@@ -80,9 +82,13 @@ export default async function RunPage({ params, searchParams }: {
     );
   }
 
-  const { data: rows } = await supabase.from("audit_results").select("skill, report").eq("run_id", run.id);
-  const reports = (rows ?? [])
-    .map((r) => r.report as Report)
+  const [{ data: rows }, { data: marks }, { data: screens }, { data: reviews }] = await Promise.all([
+    supabase.from("audit_results").select("skill, report").eq("run_id", run.id),
+    supabase.from("finding_marks").select(MARK_COLUMNS).eq("site_id", run.site_id),
+    supabase.from("run_screens").select("position, device, url, taken_at").eq("run_id", run.id).order("position").order("device"),
+    supabase.from("visitor_reviews").select("status, error_code, report, created_at").eq("run_id", run.id).order("created_at", { ascending: false }).limit(5),
+  ]);
+  const reports = applyMarks((rows ?? []).map((r) => r.report as Report), (marks ?? []) as StoredMark[])
     .sort((a, b) => SKILL_ORDER.indexOf(a.audit.skill) - SKILL_ORDER.indexOf(b.audit.skill));
   if (reports.length === 0) notFound();
   const [ent, { data: tested }] = await Promise.all([
@@ -109,8 +115,9 @@ export default async function RunPage({ params, searchParams }: {
         <VisibilityPanel report={(tested?.report as ResearchReport | undefined) ?? null} date={tested ? longDate(tested.created_at) : null} siteId={run.site_id} />
         {changes && <WhatChanged details={changes.details} previousLabel={changes.label} previousDate={changes.date} />}
         <TopPriorities items={topPriorities(reports)} />
+        <PageViews runId={run.id} screens={screens ?? []} reviews={reviews ?? []} date={screens?.[0] ? longDate(screens[0].taken_at) : null} />
         <Downloads runId={run.id} reports={reports} exportsAllowed={ent.exports && ent.mode !== "none"} />
-        <FindingsByAudit reports={reports} active={audit ?? reports[0].audit.skill} baseHref={`/runs/${run.id}`} siteUrl={site?.url ?? label} />
+        <FindingsByAudit reports={reports} active={audit ?? reports[0].audit.skill} runId={run.id} siteUrl={site?.url ?? label} />
         <section className="mt-12 flex flex-wrap items-center justify-between gap-4 border-t border-rule pt-6">
           <p className="text-sm text-ink-muted">
             Read {run.pages_crawled} page{run.pages_crawled === 1 ? "" : "s"}. Made changes? Run the audit again to see what’s fixed.

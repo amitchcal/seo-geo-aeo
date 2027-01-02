@@ -2,6 +2,7 @@ import { supabaseAdmin } from "@/lib/supabase/service";
 import { defaultMailer } from "@/lib/email/mailer";
 import type { NotifyDeps } from "@/lib/notify";
 import type { Report } from "@/lib/results";
+import { applyMarks, MARK_COLUMNS, type StoredMark } from "@/lib/marks";
 
 // Production loaders for notifyRunFinished, over the service-role client (worker only).
 export function serviceNotifyDeps(): NotifyDeps {
@@ -24,8 +25,12 @@ export function serviceNotifyDeps(): NotifyDeps {
       };
     },
     async loadReports(runId) {
-      const { data } = await db.from("audit_results").select("report").eq("run_id", runId);
-      return (data ?? []).map((r) => r.report as Report);
+      const [{ data }, { data: run }] = await Promise.all([
+        db.from("audit_results").select("report").eq("run_id", runId),
+        db.from("audit_runs").select("site_id").eq("id", runId).maybeSingle(),
+      ]);
+      const { data: marks } = run ? await db.from("finding_marks").select(MARK_COLUMNS).eq("site_id", run.site_id) : { data: null };
+      return applyMarks((data ?? []).map((r) => r.report as Report), (marks ?? []) as StoredMark[]);
     },
   };
 }

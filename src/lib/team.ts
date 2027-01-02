@@ -1,4 +1,4 @@
-import type { Report } from "@/lib/results";
+import { isOpen, type Report } from "@/lib/results";
 import { visibility, type ResearchReport } from "@/lib/research";
 
 // The app shown as a team: one member per job, with what each has actually done for this
@@ -13,7 +13,7 @@ const count = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 
 export function searchTeam(reports: Report[] | null, research: ResearchReport | null): Member[] {
   const finding = (id: string) => reports?.flatMap((r) => r.findings).find((f) => f.id === id);
-  const open = (prefix: string) => reports?.flatMap((r) => r.findings).filter((f) => f.id.startsWith(prefix) && (f.status === "fail" || f.status === "warn")).length ?? 0;
+  const open = (prefix: string) => reports?.flatMap((r) => r.findings).filter((f) => f.id.startsWith(prefix) && isOpen(f)).length ?? 0;
   const has = (skill: string) => !!reports?.some((r) => r.audit.skill === skill);
   const issues = (n: number, what: string) => (n ? `${n} ${what} issue${n === 1 ? "" : "s"} open in the last audit.` : `No ${what} issues in the last audit.`);
   const speed = finding("SEO-TECH-CWV");

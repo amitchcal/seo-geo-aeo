@@ -8,6 +8,7 @@ import { serviceNotifyDeps } from "@/lib/notify-service";
 export async function runInline(runId: string) {
   const res = await processRun(serviceRpc(), runId, { reviewer: claudeReviewer(), finalAttempt: true }).catch((e) => ({ status: "failed", detail: String(e) }));
   console.info("inline audit run", runId, res);
+  if (res.status === "done") await import("./screens").then((m) => m.saveScreens(serviceRpc(), runId)).catch((e) => console.error("screenshots", runId, String(e)));
   await notifyRunFinished(serviceRpc(), runId, serviceNotifyDeps()).catch((e) => console.error("summary email", runId, e));
 }
 
@@ -16,4 +17,10 @@ export async function runResearchInline(researchId: string) {
   const { claudeAssistant } = await import("./claude-assistant");
   const { processResearch } = await import("./research");
   console.info("inline research", researchId, await processResearch(serviceRpc(), researchId, { assistant: claudeAssistant() }).catch((e) => String(e)));
+}
+
+/** Local development only: run a visitor review in this process. */
+export async function runVisitorReviewInline(reviewId: string) {
+  const { claudeVisitorReader, processVisitorReview } = await import("./visitors");
+  console.info("inline visitor review", reviewId, await processVisitorReview(serviceRpc(), reviewId, { reader: claudeVisitorReader() }).catch((e) => String(e)));
 }

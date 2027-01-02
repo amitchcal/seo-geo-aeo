@@ -4,6 +4,7 @@ import { claudeReviewer } from "@/worker/claude-reviewer";
 import { processRun } from "@/worker/process-run";
 import { notifyRunFinished } from "@/lib/notify";
 import { serviceNotifyDeps } from "@/lib/notify-service";
+import { runScreens } from "./visitors";
 
 // Background job for one audit run. The payload holds only the run id; the site,
 // skills and page cap come from the database row written by start_run.
@@ -26,6 +27,8 @@ export const auditRun = task({
     logger.info("audit run finished", { runId: payload.runId, ...res });
     // Throwing hands the run back to the queue for a retry with backoff.
     if (res.status === "retry") throw new Error(`retryable failure: ${res.code}`);
+    // Screenshots are a separate job: the results are ready without them.
+    if (res.status === "done") await runScreens.trigger({ runId: payload.runId }, { idempotencyKey: `run-screens-${payload.runId}` }).catch((e) => logger.warn("screenshots not queued", { error: String(e) }));
     // Scheduled runs email a summary (or a plain failure note). Never fails the job.
     if (res.status === "done" || res.status === "failed") {
       const sent = await notifyRunFinished(serviceRpc(), payload.runId, serviceNotifyDeps()).catch((e) => `error: ${e instanceof Error ? e.message : e}`);

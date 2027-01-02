@@ -9,6 +9,7 @@ import { scoreBand, scoreTrend, type Report, type SkillName } from "@/lib/result
 import { ScoreTrend } from "@/components/results/trend";
 import { SearchTeam } from "@/components/team";
 import { searchTeam } from "@/lib/team";
+import { applyMarks, MARK_COLUMNS, type StoredMark } from "@/lib/marks";
 import type { ResearchReport } from "@/lib/research";
 import { ScheduleForm } from "./schedule-form";
 import { adminRpc } from "@/lib/supabase/admin";
@@ -38,13 +39,14 @@ export default async function SitePage({ params }: { params: Promise<{ id: strin
   })));
   const busy = runs.some((r) => !["done", "failed"].includes(r.status));
   const lastDone = runs.find((r) => r.status === "done");
-  const [{ data: sched }, ent, { data: results }, { data: research }] = await Promise.all([
+  const [{ data: sched }, ent, { data: results }, { data: research }, { data: marks }] = await Promise.all([
     supabase.from("schedules").select("cadence, skills, notify_user_ids, next_run_at, enabled, last_skip_reason").eq("site_id", site.id).maybeSingle(),
     getEntitlement(adminRpc(), workspace.id),
     lastDone ? supabase.from("audit_results").select("report").eq("run_id", lastDone.id) : Promise.resolve({ data: null }),
     supabase.from("research_reports").select("report").eq("site_id", site.id).eq("status", "done").order("created_at", { ascending: false }).limit(1).maybeSingle(),
+    supabase.from("finding_marks").select(MARK_COLUMNS).eq("site_id", site.id),
   ]);
-  const team = searchTeam(results?.map((r) => r.report as Report) ?? null, (research?.report as ResearchReport | undefined) ?? null);
+  const team = searchTeam(results ? applyMarks(results.map((r) => r.report as Report), (marks ?? []) as StoredMark[]) : null, (research?.report as ResearchReport | undefined) ?? null);
   const skipped = skipReasonText(sched?.last_skip_reason ?? null);
 
   return (

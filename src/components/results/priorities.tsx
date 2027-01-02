@@ -7,7 +7,7 @@ export function TopPriorities({ items }: { items: Priority[] }) {
     <section className="mt-10">
       <h2 className="text-2xl font-semibold">Fix these first</h2>
       {items.length === 0 ? (
-        <p className="mt-3 text-ink-muted">Nothing urgent. Every check that ran passed.</p>
+        <p className="mt-3 text-ink-muted">Nothing left to fix from the checks that ran.</p>
       ) : (
         <>
           <p className="mt-1 text-sm text-ink-muted">The {items.length} changes that would lift your scores the most, in order.</p>

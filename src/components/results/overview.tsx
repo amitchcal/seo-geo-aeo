@@ -1,5 +1,5 @@
 import { SKILL_INFO } from "@/lib/runs";
-import { changeSummary, coverageNote, coverageOf, isPartial, openCount, overallScore, type Report } from "@/lib/results";
+import { changeSummary, coverageNote, coverageOf, isOpen, isPartial, openCount, overallScore, type Report } from "@/lib/results";
 import { Score } from "./score";
 
 /** Readiness: the overall score beside each audit. Visibility has its own panel and is never averaged in. */
@@ -21,6 +21,8 @@ export function ResultsOverview({ reports }: { reports: Report[] }) {
           const change = changeSummary(r);
           const open = openCount(r);
           const note = coverageNote(r);
+          const critical = r.findings.filter((f) => isOpen(f) && f.severity === "critical").length;
+          const marked = r.findings.filter((f) => f.mark).length;
           return (
             <li key={r.audit.skill} className="flex items-start gap-6 p-5">
               <div className="w-20 shrink-0"><Score value={r.score.overall} partial={coverageOf(r).partial} /></div>
@@ -29,7 +31,8 @@ export function ResultsOverview({ reports }: { reports: Report[] }) {
                 <p className="mt-1 text-sm">{r.summary.headline}</p>
                 <p className="mt-2 text-sm text-ink-muted">
                   {open === 0 ? "No open issues" : `${open} issue${open === 1 ? "" : "s"} to fix`}
-                  {r.summary.counts.critical > 0 && <span className="text-critical"> · {r.summary.counts.critical} critical</span>}
+                  {critical > 0 && <span className="text-critical"> · {critical} critical</span>}
+                  {marked > 0 && <> · {marked} accepted or false alarm</>}
                   {change && (
                     <> · Since last audit: {change.fixed} fixed, {change.added} new
                       {change.scoreChange !== null && change.scoreChange !== 0 && <> ({change.scoreChange > 0 ? "+" : ""}{change.scoreChange.toFixed(1)} points)</>}

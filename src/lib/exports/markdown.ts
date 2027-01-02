@@ -1,4 +1,5 @@
-import { categoryLabel, coverageNote, NOT_ASSESSED_LABEL, SEVERITY_LABEL, SKILL_ORDER, type Finding, type Report, type SkillName } from "@/lib/results";
+import { categoryLabel, coverageNote, isOpen, NOT_ASSESSED_LABEL, SEVERITY_LABEL, SKILL_ORDER, type Finding, type Report, type SkillName } from "@/lib/results";
+import { MARK_LABEL } from "@/lib/marks";
 
 // report.md and FIXPLAN.md, built from stored results with the layout of the skills'
 // shared/report-template.md and shared/fix-plan-template.md. Text comes only from the
@@ -19,7 +20,6 @@ export interface ExportContext {
 function cell(s: unknown): string {
   return String(s ?? "").replace(/\r?\n+/g, " ").replace(/\|/g, "\\|").trim();
 }
-const isOpen = (f: Finding) => f.status === "fail" || f.status === "warn";
 const bySeverity = (a: Finding, b: Finding) => SEV_ORDER.indexOf(a.severity) - SEV_ORDER.indexOf(b.severity);
 const day = (d: Date) => d.toISOString().slice(0, 10);
 const domainOf = (r: Report & { audit: Report["audit"] & { target?: { domain?: string } } }, ctx: ExportContext) =>
@@ -87,6 +87,13 @@ export function reportMarkdown(report: Report, ctx: ExportContext): string {
     if (ev.length > 5) out.push(`- and ${ev.length - 5} more in the full results`);
     out.push("");
     if (f.recommendation) out.push(`**Recommended fix:** ${cell(f.recommendation)}${f.fix?.task_id ? ` → see FIXPLAN task ${f.fix.task_id}` : ""}`, "");
+  }
+
+  const marked = r.findings.filter((f) => f.mark);
+  if (marked.length) {
+    out.push("## Accepted or marked as a false alarm", "", "The owner made these decisions. They do not change the score.", "", "| Check | Decision | Note |", "|---|---|---|");
+    for (const f of marked) out.push(`| ${f.id} ${cell(f.title)} | ${MARK_LABEL[f.mark!.kind]} | ${cell(f.mark!.note)} |`);
+    out.push("");
   }
 
   out.push("## Passed checks", "");
@@ -188,8 +195,10 @@ export function fixPlanMarkdown(reports: Report[], ctx: ExportContext): string {
   }
 
   const notPlanned = sorted.flatMap((r) => r.findings.filter((f) => f.status === "not_assessed"));
-  if (notPlanned.length) {
+  const marked = sorted.flatMap((r) => r.findings.filter((f) => f.mark));
+  if (notPlanned.length || marked.length) {
     out.push("## Not planned", "", "| Finding | Why not planned |", "|---|---|");
+    for (const f of marked) out.push(`| ${f.id} | ${MARK_LABEL[f.mark!.kind]} by the owner${f.mark!.note ? `: ${cell(f.mark!.note)}` : ""}. Do not change. |`);
     for (const f of notPlanned) out.push(`| ${f.id} | Not assessed: ${cell(NOT_ASSESSED_LABEL[f.not_assessed_reason?.code ?? ""] ?? f.not_assessed_reason?.detail ?? "not checked in this run")} |`);
     out.push("");
   }
